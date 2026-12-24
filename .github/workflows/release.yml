@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Automatically publish release (uncheck to leave as draft)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify Version & Run Tests
+    runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check mygo.json version against tag
+        id: meta
+        shell: pwsh
+        run: |
+          $cfg = Get-Content -Raw mygo.json | ConvertFrom-Json
+          $ver = $cfg.version
+          if (-not $ver) { throw "mygo.json is missing version" }
+          $expectedTag = "v$ver"
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_name }}" -ne $expectedTag) {
+            throw "Git tag (${{ github.ref_name }}) does not match mygo.json version ($expectedTag)"
+          }
+          $pre = if ($ver -match "-") { "true" } else { "false" }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$expectedTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$pre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Go vet
+        run: go vet ./...
+      - name: Go test
+        run: go test -v ./...
+
+  release-windows:
+    name: Build & Publish Windows Release
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install NSIS & packaging tools
+        run: sudo apt-get update && sudo apt-get install -y nsis zip jq
+
+      - name: Ensure draft release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          IS_PRE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            EXTRA_ARGS=()
+            if [ "$IS_PRE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft --title "BastionHub $TAG" --generate-notes "${EXTRA_ARGS[@]}"
+          fi
+
+      - name: Build Windows amd64 (Pure Go, zero WebView2)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOFLAGS: "-tags=mygo_nowebview"
+          MYGO_LDFLAGS: "-X bastion-ui/internal/bastion.DefaultUpdateRepo=${{ github.repository }}"
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          HAS_UPDATES=$(jq -r 'if (.updates.publicKey // "") != "" and (.updates.github // "") != "" then "yes" else "no" end' mygo.json)
+          if [ "$HAS_UPDATES" = "yes" ] && [ -n "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "Signed MyGo auto-updates configured -> building & uploading signed delta updates"
+            go tool mygo build -platform windows/amd64 -upload
+          else
+            echo "Standard release mode -> building portable exe & NSIS installer"
+            go tool mygo build -platform windows/amd64
+          fi
+
+      - name: Package portable archive & SHA256 checksums
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          mkdir -p dist
+          cp build/windows-amd64/BastionHub.exe dist/BastionHub.exe
+          cp build/windows-amd64/*-setup-*.exe dist/
+          (cd build/windows-amd64 && zip -9 "../../dist/BastionHub-${TAG}-windows-amd64.zip" BastionHub.exe)
+          zip -u "dist/BastionHub-${TAG}-windows-amd64.zip" README.md
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Publish release
+        if: ${{ github.event_name == 'push' || inputs.publish == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          IS_PRE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          if [ "$IS_PRE" = "true" ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi

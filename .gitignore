@@ -1,0 +1,12 @@
+/build/
+/.mygo/
+/.agents/
+/.claude/
+/dist/
+mygo_windows_*.syso
+bastion_config.json
+bastionhub.json
+mygo-update.key
+*.log
+.DS_Store
+Thumbs.db

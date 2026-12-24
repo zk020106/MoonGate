@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Vet & Test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Go vet
+        run: go vet ./...
+      - name: Go test
+        run: go test -v ./...
+
+  build-windows:
+    name: Build Windows amd64 (Pure Go)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build portable exe & installer
+        env:
+          GOFLAGS: "-tags=mygo_nowebview"
+          MYGO_LDFLAGS: "-X bastion-ui/internal/bastion.DefaultUpdateRepo=${{ github.repository }}"
+        run: go tool mygo build -platform windows/amd64
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: BastionHub-windows-amd64
+          retention-days: 7
+          path: |
+            build/windows-amd64/BastionHub.exe
+            build/windows-amd64/*-setup-*.exe

@@ -1,0 +1,13 @@
+{
+  "name": "BastionHub",
+  "identifier": "com.mochou.bastionhub",
+  "version": "0.2.0",
+  "out": "build",
+  "linux": {
+    "webview": false
+  },
+  "updates": {
+    "publicKey": "+6mwoDX+pDb/+yXieIVh7TK42AU9tofVGKDdbF2d66Y=",
+    "github": "zk020106/BastionHub"
+  }
+}
