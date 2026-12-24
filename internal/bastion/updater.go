@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -414,9 +413,8 @@ func DownloadReleaseAsset(ctx context.Context, assetURL, assetName string, onPro
 	return dst, nil
 }
 
-// LaunchDownloadedInstaller starts a downloaded Windows .exe installer asynchronously.
+// LaunchDownloadedInstaller starts a downloaded Windows .exe installer asynchronously,
+// using ShellExecuteW on Windows so UAC prompts work cleanly if required.
 func LaunchDownloadedInstaller(path string) error {
-	cmd := exec.Command(path)
-	cmd.Dir = filepath.Dir(path)
-	return cmd.Start()
+	return launchExecutableShell(path)
 }

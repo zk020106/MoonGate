@@ -2,6 +2,15 @@
 
 All notable changes to **BastionHub** will be documented in this file.
 
+## [0.2.1] - 2026-12-24
+
+### Fixed
+- Replaced `reg.exe` subprocesses during local client auto-detection with direct Win32 Registry API calls, completely eliminating flashing CMD windows on startup and speeding up launch.
+- Fixed Settings "Open Directory" failing on Windows with `ShellExecuteW` `error 5` by launching `explorer.exe` directly without needing administrator privileges.
+- Improved downloaded installer launching on Windows via `ShellExecuteW` (clean UAC handling) and file reveal via `explorer.exe /select`.
+- Added automatic delayed cleanup for `%TEMP%\vbh*.tmp` tunnel parameter files and removed unused base64 icon re-encoding in local tool lookup.
+- Added LINUX DO community acknowledgement and links in `README.md`.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

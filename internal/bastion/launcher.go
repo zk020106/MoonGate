@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Launcher manages per-host runtime binaries (tunnel.exe, app.exe, putty-orig.exe)
@@ -315,6 +316,9 @@ func (l *Launcher) spawnWithTempFile(hostDir, exeName string, content []byte) (s
 	}
 	go func() {
 		_ = cmd.Wait()
+		// Grace period in case tunnel.exe forwarded tmpPath over IPC to the primary instance.
+		time.Sleep(15 * time.Second)
+		_ = os.Remove(tmpPath)
 	}()
 	return exeName, nil
 }

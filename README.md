@@ -10,6 +10,7 @@
 [![MyGo Native UI](https://img.shields.io/badge/UI-MyGo%20GPU%20Native-2563EB)](https://mygo.run)
 [![Zero WebView2](https://img.shields.io/badge/WebView2-None-16A34A)](#技术栈与架构)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20amd64-0284C7)](#从源码构建)
+[![LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-1E293B)](https://linux.do/)
 
 告别沉重的壳浏览器、Java Applet 与多人共用账号时互相覆盖的云端工具路径。<br/>
 单文件纯 Go 编译 · Direct3D 11 原生渲染 · 现代 SSH / 数据库客户端深度桥接 · 实时 GPU 高斯模糊隐私模式。
@@ -168,6 +169,10 @@ bastion-ui/
 更详细的协议细节、隧道加解密机制与设计不变量请参阅 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ---
+
+## 社区与致谢
+
+本项目认可并感谢 [LINUX DO](https://linux.do/) 社区与各位佬友的支持与反馈，欢迎通过 GitHub Issues / Discussions 提出建议或参与贡献。
 
 ## 免责声明
 

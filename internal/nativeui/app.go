@@ -2164,9 +2164,8 @@ func formatClock(ts int64) string {
 
 func (a *App) openConfigDir() {
 	dir := a.store.UserDataDir()
-	_ = os.MkdirAll(dir, 0o755)
 	go func() {
-		if err := mygo.Shell.OpenPath(dir); err != nil {
+		if err := bastion.OpenDirectory(dir); err != nil {
 			a.post(func() { a.toast("error", "无法打开目录: "+err.Error()) })
 		}
 	}()
@@ -2174,9 +2173,8 @@ func (a *App) openConfigDir() {
 
 func (a *App) openRuntimeDir() {
 	dir := a.launcher.RuntimeDir()
-	_ = os.MkdirAll(dir, 0o755)
 	go func() {
-		if err := mygo.Shell.OpenPath(dir); err != nil {
+		if err := bastion.OpenDirectory(dir); err != nil {
 			a.post(func() { a.toast("error", "无法打开目录: "+err.Error()) })
 		}
 	}()
@@ -2426,7 +2424,7 @@ func (a *App) installAvailableUpdate() {
 				a.updateInstalling.Set(false)
 				if lerr != nil {
 					a.toast("error", "启动安装程序失败: "+lerr.Error())
-					mygo.Shell.ShowItemInFolder(dst)
+					_ = bastion.RevealFile(dst)
 					return
 				}
 				a.updateModalOpen.Set(false)
@@ -2438,8 +2436,11 @@ func (a *App) installAvailableUpdate() {
 
 	// Fallback: open GitHub Release page in browser
 	if rel.HTMLURL != "" {
+		url := rel.HTMLURL
 		go func() {
-			_ = mygo.Shell.OpenExternal(rel.HTMLURL)
+			if err := bastion.OpenURL(url); err != nil {
+				a.post(func() { a.toast("error", "无法打开浏览器: "+err.Error()) })
+			}
 		}()
 		a.updateModalOpen.Set(false)
 	}
@@ -2452,6 +2453,8 @@ func (a *App) openUpdateReleasePage() {
 	}
 	url := rel.HTMLURL
 	go func() {
-		_ = mygo.Shell.OpenExternal(url)
+		if err := bastion.OpenURL(url); err != nil {
+			a.post(func() { a.toast("error", "无法打开浏览器: "+err.Error()) })
+		}
 	}()
 }

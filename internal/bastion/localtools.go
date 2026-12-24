@@ -2,7 +2,6 @@ package bastion
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -323,29 +322,26 @@ func readRegistryCommandExeMatching(regKey, mustContain string) string {
 	return exe
 }
 
-// readRegistryCommandExe extracts the executable path from a Windows URL handler registry command.
+// readRegistryCommandExe extracts the executable path from a Windows URL handler registry command
+// using the native Win32 Registry API (no reg.exe subprocess / no CMD flash).
 func readRegistryCommandExe(regKey string) string {
-	out, err := exec.Command("reg.exe", "query", regKey, "/ve").Output()
-	if err != nil {
+	return parseRegistryCommandExe(readRegistryDefaultValue(regKey))
+}
+
+func parseRegistryCommandExe(raw string) string {
+	val := strings.TrimSpace(raw)
+	if val == "" {
 		return ""
-	}
-	text := string(out)
-	idx := strings.Index(text, "REG_SZ")
-	if idx < 0 {
-		idx = strings.Index(text, "REG_EXPAND_SZ")
-	}
-	if idx < 0 {
-		return ""
-	}
-	val := strings.TrimSpace(text[idx:])
-	fields := strings.SplitN(val, "    ", 2)
-	if len(fields) == 2 {
-		val = strings.TrimSpace(fields[1])
 	}
 	if strings.HasPrefix(val, `"`) {
 		if end := strings.Index(val[1:], `"`); end > 0 {
-			return val[1 : 1+end]
+			return strings.TrimSpace(val[1 : 1+end])
 		}
+	}
+	// Handle unquoted paths that may contain spaces up to ".exe"
+	low := strings.ToLower(val)
+	if idx := strings.Index(low, ".exe"); idx > 0 {
+		return strings.TrimSpace(val[:idx+4])
 	}
 	parts := strings.Fields(val)
 	if len(parts) > 0 {

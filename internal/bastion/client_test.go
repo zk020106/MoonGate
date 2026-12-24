@@ -304,6 +304,23 @@ func TestSemverAndGitHubUpdateCheck(t *testing.T) {
 	}
 }
 
+func TestParseRegistryCommandExe(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{`"C:\Program Files\Netcatty\Netcatty.exe" "%1"`, `C:\Program Files\Netcatty\Netcatty.exe`},
+		{`C:\Program Files\Motty\motty.exe -url %1`, `C:\Program Files\Motty\motty.exe`},
+		{`  "C:\Tools\dbx.exe" --open "%1" `, `C:\Tools\dbx.exe`},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := parseRegistryCommandExe(tc.raw); got != tc.want {
+			t.Fatalf("parseRegistryCommandExe(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
 func containsStr(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexStr(s, sub) >= 0)
 }

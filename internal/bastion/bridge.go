@@ -560,7 +560,9 @@ func runDBXBridge(args []string, cacheDir string) {
 }
 
 func openShellURI(uri string) error {
-	return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", uri).Start()
+	cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", uri)
+	setNoConsoleWindow(cmd)
+	return cmd.Start()
 }
 
 func containsAnyArg(args []string, targets ...string) bool {

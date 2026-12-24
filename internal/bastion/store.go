@@ -384,8 +384,7 @@ func (s *Store) DeleteProfile(id string) error {
 	return s.saveLocked()
 }
 
-// ListLocalToolConfigs returns all local tools with local user overrides merged onto auto-detected defaults,
-// enriched with extracted native Windows .exe icons.
+// ListLocalToolConfigs returns all local tools with local user overrides merged onto auto-detected defaults.
 func (s *Store) ListLocalToolConfigs() []LocalToolConfig {
 	s.mu.RLock()
 	out := make([]LocalToolConfig, len(s.defaultTools))
@@ -396,12 +395,6 @@ func (s *Store) ListLocalToolConfigs() []LocalToolConfig {
 		out[i] = t
 	}
 	s.mu.RUnlock()
-
-	for i := range out {
-		if out[i].Path != "" {
-			out[i].IconDataURL = ExtractExeIconDataURL(out[i].Path)
-		}
-	}
 	return out
 }
 
