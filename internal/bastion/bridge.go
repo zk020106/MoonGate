@@ -36,6 +36,9 @@ func EnqueueBridgeJob(cacheDir string, job BridgeJob) error {
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		return err
 	}
+	if strings.TrimSpace(job.ID) == "" {
+		job.ID = newID()
+	}
 	job.CreatedAt = time.Now().Unix()
 	jobs := loadBridgeJobs(cacheDir)
 	now := time.Now().Unix()
@@ -46,35 +49,127 @@ func EnqueueBridgeJob(cacheDir string, job BridgeJob) error {
 		}
 	}
 	fresh = append(fresh, job)
-	data, err := json.MarshalIndent(fresh, "", "  ")
+	return saveBridgeJobsAtomic(cacheDir, fresh)
+}
+
+func saveBridgeJobsAtomic(cacheDir string, jobs []BridgeJob) error {
+	data, err := json.MarshalIndent(jobs, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(bridgeJobsFilePath(cacheDir), data, 0o600)
+	dst := bridgeJobsFilePath(cacheDir)
+	tmp := fmt.Sprintf("%s.%d.%d.tmp", dst, os.Getpid(), time.Now().UnixNano())
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	var lastErr error
+	for i := 0; i < 6; i++ {
+		if err := os.Rename(tmp, dst); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = os.Remove(tmp)
+	// Final fallback direct overwrite
+	if err := os.WriteFile(dst, data, 0o600); err == nil {
+		return nil
+	}
+	return lastErr
 }
 
 func loadBridgeJobs(cacheDir string) []BridgeJob {
-	data, err := os.ReadFile(bridgeJobsFilePath(cacheDir))
-	if err != nil {
-		return nil
-	}
-	var jobs []BridgeJob
-	if json.Unmarshal(data, &jobs) != nil {
-		return nil
-	}
-	return jobs
-}
-
-func popLatestBridgeJob(cacheDir string, wantDB bool) *BridgeJob {
-	jobs := loadBridgeJobs(cacheDir)
-	now := time.Now().Unix()
-	matchIdx := -1
-	for i := len(jobs) - 1; i >= 0; i-- {
-		if now-jobs[i].CreatedAt > 60 {
+	for i := 0; i < 4; i++ {
+		data, err := os.ReadFile(bridgeJobsFilePath(cacheDir))
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			time.Sleep(15 * time.Millisecond)
 			continue
 		}
-		isDB := jobs[i].Kind == "dbx"
-		if isDB == wantDB {
+		var jobs []BridgeJob
+		if json.Unmarshal(data, &jobs) == nil {
+			return jobs
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	return nil
+}
+
+// HasPendingBridgeJob reports whether a job with the given ID is still waiting in bridge_jobs.json.
+func HasPendingBridgeJob(cacheDir, jobID string) bool {
+	if strings.TrimSpace(jobID) == "" {
+		return false
+	}
+	for _, j := range loadBridgeJobs(cacheDir) {
+		if j.ID == jobID {
+			return true
+		}
+	}
+	return false
+}
+
+// WaitBridgeJobConsumed waits until the given bridge job ID has been popped by the bridge shim or timeout expires.
+func WaitBridgeJobConsumed(cacheDir, jobID string, timeout time.Duration) bool {
+	if strings.TrimSpace(jobID) == "" || timeout <= 0 {
+		return true
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if !HasPendingBridgeJob(cacheDir, jobID) {
+			return true
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	return !HasPendingBridgeJob(cacheDir, jobID)
+}
+
+// popMatchingBridgeJob pops the best matching fresh bridge job in FIFO order so rapid batch
+// connections preserve exact per-host titles and credentials without race conditions.
+func popMatchingBridgeJob(cacheDir string, wantDB bool, titleHint, userHint string) *BridgeJob {
+	jobs := loadBridgeJobs(cacheDir)
+	now := time.Now().Unix()
+	titleHint = strings.TrimSpace(titleHint)
+	userHint = strings.TrimSpace(userHint)
+
+	matchIdx := -1
+	// Pass 1 (FIFO): match ServerName against tunnel.exe's -title hint
+	if titleHint != "" {
+		lowHint := strings.ToLower(titleHint)
+		for i := 0; i < len(jobs); i++ {
+			j := jobs[i]
+			if now-j.CreatedAt > 60 || (j.Kind == "dbx") != wantDB {
+				continue
+			}
+			sn := strings.ToLower(strings.TrimSpace(j.ServerName))
+			if sn != "" && (sn == lowHint || strings.Contains(lowHint, sn) || strings.Contains(sn, lowHint)) {
+				matchIdx = i
+				break
+			}
+		}
+	}
+	// Pass 2 (FIFO): match Username hint if available
+	if matchIdx < 0 && userHint != "" {
+		for i := 0; i < len(jobs); i++ {
+			j := jobs[i]
+			if now-j.CreatedAt > 60 || (j.Kind == "dbx") != wantDB {
+				continue
+			}
+			if j.Username != "" && strings.EqualFold(strings.TrimSpace(j.Username), userHint) {
+				matchIdx = i
+				break
+			}
+		}
+	}
+	// Pass 3 (FIFO): oldest fresh job matching DB vs non-DB
+	if matchIdx < 0 {
+		for i := 0; i < len(jobs); i++ {
+			j := jobs[i]
+			if now-j.CreatedAt > 60 || (j.Kind == "dbx") != wantDB {
+				continue
+			}
 			matchIdx = i
 			break
 		}
@@ -84,9 +179,7 @@ func popLatestBridgeJob(cacheDir string, wantDB bool) *BridgeJob {
 	}
 	chosen := jobs[matchIdx]
 	rest := append(jobs[:matchIdx], jobs[matchIdx+1:]...)
-	if data, err := json.MarshalIndent(rest, "", "  "); err == nil {
-		_ = os.WriteFile(bridgeJobsFilePath(cacheDir), data, 0o600)
-	}
+	_ = saveBridgeJobsAtomic(cacheDir, rest)
 	return &chosen
 }
 
@@ -231,7 +324,7 @@ func runNetcattyBridge(args []string, cacheDir string) {
 		}
 	}
 
-	job := popLatestBridgeJob(cacheDir, false)
+	job := popMatchingBridgeJob(cacheDir, false, title, user)
 	if job != nil {
 		if job.ServerName != "" {
 			if job.ServerIP != "" && !strings.Contains(job.ServerName, job.ServerIP) {
@@ -337,7 +430,7 @@ func runFileURIBridge(args []string, cacheDir string) {
 		}
 	}
 
-	job := popLatestBridgeJob(cacheDir, false)
+	job := popMatchingBridgeJob(cacheDir, false, "", user)
 	title := ""
 	targetExe := ""
 	if job != nil {
@@ -506,7 +599,7 @@ func runDBXBridge(args []string, cacheDir string) {
 		}
 	}
 
-	job := popLatestBridgeJob(cacheDir, true)
+	job := popMatchingBridgeJob(cacheDir, true, "", user)
 	name := fmt.Sprintf("%s:%s", host, port)
 	targetExe := ""
 	if job != nil {

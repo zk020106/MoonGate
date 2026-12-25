@@ -33,6 +33,10 @@ func (l *Launcher) RuntimeDir() string {
 	return filepath.Join(l.cacheDir, "runtime")
 }
 
+func (l *Launcher) HostRuntimeDir(client *Client) string {
+	return filepath.Join(l.cacheDir, "runtime", sanitizeHost(client.Host()))
+}
+
 // ClearRuntimeCache removes cached per-host tunnel runtime directories so the next connection
 // fetches a fresh runapp.jar and re-syncs bridge shims.
 func (l *Launcher) ClearRuntimeCache() (int, error) {

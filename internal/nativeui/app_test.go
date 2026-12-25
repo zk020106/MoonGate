@@ -350,6 +350,57 @@ func TestNativeUIAllViewsAndHygiene(t *testing.T) {
 	saveSnapshot(t, tt, "15-update-modal-light")
 	tt.Key(0, ui.KeyEscape)
 
+	// 11. Batch Multi-Connect mode (Table Light + Client Popover + Cards Dark + Checkbox click hygiene)
+	if err := tt.Click("全部资产"); err != nil {
+		t.Fatalf("back to assets for batch test: %v", err)
+	}
+	if err := tt.Click("批量连接模式"); err != nil {
+		t.Fatalf("enter batch mode: %v", err)
+	}
+	if !app.batchMode.Peek() || !tt.HasText("全选当前") {
+		t.Fatalf("expected batch bar visible, got texts: %v", tt.Texts())
+	}
+	// Click single checkbox directly and verify NO double-toggle bubbling
+	if err := tt.Click("选择 prod-api-01"); err != nil {
+		t.Fatalf("toggle single batch checkbox: %v", err)
+	}
+	if len(app.batchSelected.Peek()) != 1 || !app.batchSelected.Peek()[1001] {
+		t.Fatalf("expected exactly prod-api-01 selected, got %v", app.batchSelected.Peek())
+	}
+	// Select all visible (3 hosts, 2 support SSH)
+	if err := tt.Click("全选当前"); err != nil {
+		t.Fatalf("select all visible: %v", err)
+	}
+	if len(app.batchSelected.Peek()) != 3 || !tt.HasText("已选 3 台") || !tt.HasText("批量连接 (2)") {
+		t.Fatalf("expected 3 selected / 2 SSH targets, got sel=%v texts=%v", app.batchSelected.Peek(), tt.Texts())
+	}
+	// Open batch client picker popover
+	if err := tt.Click("选择批量客户端"); err != nil {
+		t.Fatalf("open batch client popover: %v", err)
+	}
+	if !tt.HasText("SecureCRT") || !tt.HasText("Netcatty") || !tt.HasText("Motty") {
+		t.Fatalf("expected terminal clients in batch popover, got: %v", tt.Texts())
+	}
+	saveSnapshot(t, tt, "16-batch-table-light")
+	tt.Key(0, ui.KeyEscape)
+
+	// Switch to Cards View + Dark mode while in batch selection
+	if err := tt.Click("卡片视图"); err != nil {
+		t.Fatalf("switch to card view in batch mode: %v", err)
+	}
+	app.themeMode.Set("dark")
+	app.applyAppearance()
+	tt.Frame()
+	saveSnapshot(t, tt, "17-batch-cards-dark")
+
+	// Exit batch mode cleanly
+	if err := tt.Click("退出批量模式"); err != nil {
+		t.Fatalf("exit batch mode: %v", err)
+	}
+	if app.batchMode.Peek() || len(app.batchSelected.Peek()) != 0 {
+		t.Fatalf("expected batch mode exited and selection cleared")
+	}
+
 	// Reactive hygiene assertions
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("untracked signal reads: %v", u)

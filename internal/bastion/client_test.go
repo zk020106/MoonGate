@@ -321,6 +321,42 @@ func TestParseRegistryCommandExe(t *testing.T) {
 	}
 }
 
+func TestBridgeJobFIFOMatchingAndWait(t *testing.T) {
+	dir := t.TempDir()
+	jobs := []BridgeJob{
+		{ID: "job-1", Kind: "netcatty", ServerName: "web-01", ServerIP: "192.0.2.10", Username: "ops"},
+		{ID: "job-2", Kind: "netcatty", ServerName: "web-02", ServerIP: "192.0.2.11", Username: "ops"},
+		{ID: "job-3", Kind: "netcatty", ServerName: "web-03", ServerIP: "192.0.2.12", Username: "root"},
+	}
+	for _, j := range jobs {
+		if err := EnqueueBridgeJob(dir, j); err != nil {
+			t.Fatalf("EnqueueBridgeJob(%s): %v", j.ID, err)
+		}
+	}
+	if !HasPendingBridgeJob(dir, "job-2") {
+		t.Fatalf("expected job-2 pending")
+	}
+
+	// Title hint should match exact host out-of-order.
+	got2 := popMatchingBridgeJob(dir, false, "web-02", "ops")
+	if got2 == nil || got2.ID != "job-2" {
+		t.Fatalf("expected job-2 by title match, got %+v", got2)
+	}
+	if HasPendingBridgeJob(dir, "job-2") {
+		t.Fatalf("job-2 should no longer be pending after pop")
+	}
+
+	// Without title hint, remaining jobs pop in strict FIFO order.
+	got1 := popMatchingBridgeJob(dir, false, "", "")
+	if got1 == nil || got1.ID != "job-1" {
+		t.Fatalf("expected job-1 first in FIFO order, got %+v", got1)
+	}
+	got3 := popMatchingBridgeJob(dir, false, "", "")
+	if got3 == nil || got3.ID != "job-3" {
+		t.Fatalf("expected job-3 last in FIFO order, got %+v", got3)
+	}
+}
+
 func containsStr(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexStr(s, sub) >= 0)
 }

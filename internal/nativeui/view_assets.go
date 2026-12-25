@@ -1,6 +1,7 @@
 package nativeui
 
 import (
+	"fmt"
 	"strconv"
 
 	"bastion-ui/internal/bastion"
@@ -104,6 +105,39 @@ var (
 		s.Cursor(s.CursorPointer),
 		s.Hover(s.Background(colSurface2), s.TextColor(colText)),
 	)
+
+	stBatchCheckBox = s.Of(
+		s.Width(17),
+		s.Height(17),
+		s.NoShrink(true),
+		s.Radius(5),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Background(colSurface),
+		s.BorderWidth(1.5),
+		s.BorderColor(colBorderStrong),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.BorderColor(colAccent)),
+	)
+
+	stBatchCheckBoxOn = s.Of(
+		s.Background(colAccent),
+		s.BorderColor(colAccent),
+		s.Hover(s.Background(colAccent), s.BorderColor(colAccent)),
+	)
+
+	stBatchBar = s.Of(
+		s.Width(s.Fill),
+		s.NoShrink(true),
+		s.Padding(10, 18),
+		s.Gap(12),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+		s.Background(colSurface),
+		s.BorderWidth(1, 0, 0, 0),
+		s.BorderColor(colBorderStrong),
+		s.Shadow(s.BoxShadow{Y: -6, Blur: 20, Color: colShadowSm}),
+	)
 )
 
 func (a *App) renderAssetsPage() {
@@ -137,6 +171,9 @@ func (a *App) renderAssetsPage() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			a.renderAssetsToolbar()
 			a.renderAssetsContent()
+			ui.Show(a.batchMode, func() {
+				a.renderBatchActionBar()
+			})
 		})
 	})
 }
@@ -274,6 +311,20 @@ func (a *App) renderAssetsToolbar() {
 				})
 			})
 
+			// Batch multi-connect mode toggle
+			ui.ButtonBase().
+				Label("批量连接模式").
+				Tooltip("批量选择并同时连接多台主机").
+				Style(
+					stSecondaryBtn, s.Height(30), s.Padding(0, 10), s.Gap(5),
+					s.When(a.batchMode, stPrivacyBtnActive),
+				).
+				OnClick(a.toggleBatchMode).
+				Children(func() {
+					renderIcon(icCheckSquare, 13, s.Color{})
+					ui.Text("批量").Style(s.FontSize(12), s.NoWrap(true))
+				})
+
 			// Privacy mode menu button
 			a.renderPrivacyMenuButton()
 
@@ -336,7 +387,12 @@ func (a *App) renderAssetsTable() {
 		ui.Column().Style(stCard, s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			// Table header
 			ui.Box().Style(stTableHead).Children(func() {
-				ui.Text("主机")
+				ui.Row().Style(s.Align(s.Center), s.Gap(9)).Children(func() {
+					ui.Show(a.batchMode, func() {
+						a.renderBatchCheckbox("全选当前资产", a.batchAllVisibleSelected, a.batchSelectAllVisible)
+					})
+					ui.Text("主机")
+				})
 				ui.Text("地址")
 				ui.Text("服务")
 				ui.Box()
@@ -344,26 +400,46 @@ func (a *App) renderAssetsTable() {
 
 			// Table rows
 			ui.For(a.displayedAssets, func(r bastion.ResourceItem) int { return r.ResourceID }, func(r bastion.ResourceItem) {
+				resID := r.ResourceID
 				isSel := func() bool {
+					if a.batchMode.Get() && a.isBatchSelected(resID) {
+						return true
+					}
 					sr := a.drawerResource.Get()
-					return a.drawerOpen.Get() && sr != nil && sr.ResourceID == r.ResourceID
+					return a.drawerOpen.Get() && sr != nil && sr.ResourceID == resID
 				}
 				ui.Box().Style(stTableRow, s.When(a.isCompactRows, stTableRowCompact), s.When(isSel, s.Background(colAccentSoft))).Children(func() {
-					// Host column
+					// Host column (checkbox + sibling clickable host info to avoid double-toggle bubbling)
 					ui.Row().Style(s.Align(s.Center), s.Gap(9), s.MinWidth(0)).Children(func() {
-						renderHostRoleBadge(r, false)
-						hTxt := ui.Text(r.ResourceName).Style(s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0)).Tooltip(a.safeTooltip(r.ResourceName, a.hideHostName))
-						a.bindPrivacyMask(hTxt, a.hideHostName)
-						if r.GroupName != "" {
-							ui.Show(func() bool {
-								return a.filter.Get().Kind != "group" || a.searchQuery.Get() != ""
-							}, func() {
-								ui.Box().Style(stGroupChip).Tooltip(a.safeTooltip(r.GroupName, a.hideGroup)).Children(func() {
-									gTxt := ui.Text(r.GroupName).Style(s.SingleLine(true))
-									a.bindPrivacyMask(gTxt, a.hideGroup)
+						ui.Show(a.batchMode, func() {
+							a.renderBatchCheckbox(
+								"选择 "+r.ResourceName,
+								func() bool { return a.isBatchSelected(resID) },
+								func() { a.toggleBatchSelect(resID) },
+							)
+						})
+						ui.Row().Style(
+							s.Align(s.Center), s.Gap(9), s.Grow(1), s.MinWidth(0),
+							s.When(a.batchMode, s.Cursor(s.CursorPointer)),
+						).OnClick(func() {
+							if a.batchMode.Peek() {
+								a.toggleBatchSelect(resID)
+							}
+						}).Children(func() {
+							renderHostRoleBadge(r, false)
+							hTxt := ui.Text(r.ResourceName).Style(s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0)).Tooltip(a.safeTooltip(r.ResourceName, a.hideHostName))
+							a.bindPrivacyMask(hTxt, a.hideHostName)
+							if r.GroupName != "" {
+								ui.Show(func() bool {
+									return a.filter.Get().Kind != "group" || a.searchQuery.Get() != ""
+								}, func() {
+									ui.Box().Style(stGroupChip).Tooltip(a.safeTooltip(r.GroupName, a.hideGroup)).Children(func() {
+										gTxt := ui.Text(r.GroupName).Style(s.SingleLine(true))
+										a.bindPrivacyMask(gTxt, a.hideGroup)
+									})
 								})
-							})
-						}
+							}
+						})
 					})
 
 					// Address column
@@ -401,30 +477,52 @@ func (a *App) renderAssetsCards() {
 		s.Gap(12),
 	).Children(func() {
 		ui.For(a.displayedAssets, func(r bastion.ResourceItem) int { return r.ResourceID }, func(r bastion.ResourceItem) {
+			resID := r.ResourceID
 			isSel := func() bool {
+				if a.batchMode.Get() && a.isBatchSelected(resID) {
+					return true
+				}
 				sr := a.drawerResource.Get()
-				return a.drawerOpen.Get() && sr != nil && sr.ResourceID == r.ResourceID
+				return a.drawerOpen.Get() && sr != nil && sr.ResourceID == resID
 			}
 			ui.Column().Style(stCardHover, s.When(isSel, stCardSelected)).Children(func() {
-				// Top block: 36px role badge + name/group + IP + fav button
+				// Top block: optional batch checkbox + sibling clickable host header + fav button
 				ui.Row().Style(s.Width(s.Fill), s.Padding(13, 13, 11, 13), s.Gap(10), s.Align(s.Start)).Children(func() {
-					renderHostRoleBadge(r, true)
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
-							hTxt := ui.Text(r.ResourceName).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0)).Tooltip(a.safeTooltip(r.ResourceName, a.hideHostName))
-							a.bindPrivacyMask(hTxt, a.hideHostName)
-							if r.GroupName != "" {
-								ui.Show(func() bool {
-									return a.filter.Get().Kind != "group" || a.searchQuery.Get() != ""
-								}, func() {
-									ui.Box().Style(stGroupChip).Tooltip(a.safeTooltip(r.GroupName, a.hideGroup)).Children(func() {
-										gTxt := ui.Text(r.GroupName).Style(s.SingleLine(true))
-										a.bindPrivacyMask(gTxt, a.hideGroup)
-									})
-								})
-							}
+					ui.Show(a.batchMode, func() {
+						ui.Box().Style(s.Padding(9, 0, 0, 0)).Children(func() {
+							a.renderBatchCheckbox(
+								"选择 "+r.ResourceName,
+								func() bool { return a.isBatchSelected(resID) },
+								func() { a.toggleBatchSelect(resID) },
+							)
 						})
-						a.renderAddressControl(r)
+					})
+					ui.Row().Style(
+						s.Grow(1), s.MinWidth(0), s.Gap(10), s.Align(s.Start),
+						s.When(a.batchMode, s.Cursor(s.CursorPointer)),
+					).OnClick(func() {
+						if a.batchMode.Peek() {
+							a.toggleBatchSelect(resID)
+						}
+					}).Children(func() {
+						renderHostRoleBadge(r, true)
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
+								hTxt := ui.Text(r.ResourceName).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0)).Tooltip(a.safeTooltip(r.ResourceName, a.hideHostName))
+								a.bindPrivacyMask(hTxt, a.hideHostName)
+								if r.GroupName != "" {
+									ui.Show(func() bool {
+										return a.filter.Get().Kind != "group" || a.searchQuery.Get() != ""
+									}, func() {
+										ui.Box().Style(stGroupChip).Tooltip(a.safeTooltip(r.GroupName, a.hideGroup)).Children(func() {
+											gTxt := ui.Text(r.GroupName).Style(s.SingleLine(true))
+											a.bindPrivacyMask(gTxt, a.hideGroup)
+										})
+									})
+								}
+							})
+							a.renderAddressControl(r)
+						})
 					})
 					a.renderFavoriteAction(r)
 				})
@@ -632,5 +730,199 @@ func (a *App) renderServiceSplitPill(r bastion.ResourceItem, svc bastion.Service
 				}
 			})
 		}
+	})
+}
+
+func (a *App) renderBatchCheckbox(label string, checked func() bool, onToggle func()) {
+	ui.ButtonBase().
+		Label(label).
+		Style(stBatchCheckBox, s.When(checked, stBatchCheckBoxOn)).
+		OnClick(onToggle).
+		Children(func() {
+			ui.Show(checked, func() {
+				renderIcon(icCheck, 11, colAccentText)
+			})
+		})
+}
+
+func (a *App) renderBatchActionBar() {
+	toolPopOpen := ui.NewSignal(false)
+
+	matchCountFor := func(proto string) int {
+		sel := a.batchSelected.Get()
+		if len(sel) == 0 {
+			return 0
+		}
+		items := a.batchSelectedResources(sel)
+		n := 0
+		for _, r := range items {
+			if batchMatchingService(r, proto) != nil {
+				n++
+			}
+		}
+		return n
+	}
+
+	ui.Row().Style(stBatchBar).Children(func() {
+		// Left: selection counter + select-all + clear
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(
+				s.Height(26), s.Padding(0, 9), s.Gap(5), s.Align(s.Center), s.Radius(999),
+				s.Background(colAccentSoft), s.TextColor(colAccent),
+				s.FontSize(12), s.FontWeight(s.Semibold),
+			).Children(func() {
+				ui.Text(func() string {
+					return fmt.Sprintf("已选 %d 台", len(a.batchSelected.Get()))
+				}).Style(s.NoWrap(true))
+			})
+
+			ui.ButtonBase().Style(stSecondaryBtn, s.Height(28), s.Padding(0, 9), s.FontSize(12)).OnClick(a.batchSelectAllVisible).Children(func() {
+				ui.Text(func() string {
+					if a.batchAllVisibleSelected() {
+						return "取消全选"
+					}
+					return "全选当前"
+				}).Style(s.NoWrap(true))
+			})
+
+			ui.Show(func() bool { return len(a.batchSelected.Get()) > 0 }, func() {
+				ui.ButtonBase().Style(
+					s.Height(28), s.Padding(0, 7), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
+					s.FontSize(12), s.TextColor(colTextMuted), s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(colSurface2), s.TextColor(colText)),
+				).OnClick(a.clearBatchSelection).Children(func() {
+					ui.Text("清空").Style(s.NoWrap(true))
+				})
+			})
+		})
+
+		// Middle: protocol picker + native client picker popover with .exe icons
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+			ui.Row().Style(stSegWrap).Children(func() {
+				for _, pm := range batchProtos {
+					key := pm.Key
+					baseLbl := pm.Label
+					ui.ButtonBase().
+						Disabled(a.batchRunning).
+						Style(stSegBtn, s.When(func() bool { return a.batchProto.Get() == key }, stSegBtnActive)).
+						OnClick(func() { a.setBatchProto(key) }).
+						Children(func() {
+							ui.Text(func() string {
+								if len(a.batchSelected.Get()) == 0 {
+									return baseLbl
+								}
+								return fmt.Sprintf("%s %d", baseLbl, matchCountFor(key))
+							}).Style(s.NoWrap(true))
+						})
+				}
+			})
+
+			// Client selector button + upward popover
+			toolBtn := ui.ButtonBase().
+				Label("选择批量客户端").
+				Disabled(a.batchRunning).
+				Style(stSecondaryBtn, s.Height(30), s.Padding(0, 10), s.Gap(6)).
+				OnClick(func() { toolPopOpen.Set(!toolPopOpen.Peek()) }).
+				Children(func() {
+					ui.Dynamic(func() {
+						proto := a.batchProto.Get()
+						tools := a.batchToolsForProto(proto, true)
+						curKey := a.batchToolKey.Get()
+						var picked *bastion.LocalToolConfig
+						for i := range tools {
+							if tools[i].Key == curKey && tools[i].IsReady() {
+								picked = &tools[i]
+								break
+							}
+						}
+						if picked == nil {
+							for i := range tools {
+								if tools[i].IsReady() {
+									picked = &tools[i]
+									break
+								}
+							}
+						}
+						if picked != nil {
+							renderToolIcon(picked, 15)
+							ui.Text(picked.Name).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.NoWrap(true))
+						} else {
+							ui.Text("未配置客户端").Style(s.FontSize(12), s.TextColor(colTextMuted), s.NoWrap(true))
+						}
+						renderIcon(icChevronDown, 12, colTextMuted)
+					})
+				})
+
+			ui.PopoverBase(toolBtn, toolPopOpen, func(panel ui.Element) {
+				panel.Label("批量连接客户端").Style(stPopoverPanel)
+				proto := a.batchProto.Peek()
+				curKey := a.batchToolKey.Peek()
+				for _, tool := range a.batchToolsForProto(proto, false) {
+					t := tool
+					ready := t.IsReady()
+					isCur := t.Key == curKey
+					rowStyle := stPopoverRow
+					if !ready {
+						rowStyle = s.Of(rowStyle, s.Opacity(0.55))
+					}
+					ui.ButtonBase().Style(rowStyle).OnClick(func() {
+						toolPopOpen.Set(false)
+						if !ready {
+							a.page.Set(pageTools)
+							a.toolFilter.Set(0)
+							a.toast("info", "请先配置「"+t.Name+"」的本机路径")
+							return
+						}
+						a.batchToolKey.Set(t.Key)
+					}).Children(func() {
+						renderToolIcon(&t, 16)
+						ui.Text(t.Name).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						if isCur && ready {
+							renderIcon(icCheck, 13, colAccent)
+						} else if !ready {
+							ui.Text("未配").Style(s.FontSize(10.5), s.TextColor(colTextSubtle))
+						}
+					})
+				}
+			}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
+		})
+
+		// Right: Launch CTA / live progress + Stop / Exit
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+			ui.Show(a.batchRunning, func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Spinner()
+					ui.Text(a.batchProgress).Style(s.Font(a.monoFont), s.FontSize(11.5), s.TextColor(colTextMuted), s.NoWrap(true))
+					ui.ButtonBase().Style(stDangerBtn, s.Height(30), s.Padding(0, 11)).OnClick(a.stopBatchConnect).Children(func() {
+						renderIcon(icStop, 11, s.Hex("#ffffff"))
+						ui.Text("停止").Style(s.NoWrap(true))
+					})
+				})
+			}, func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+					ui.ButtonBase().
+						Label("开始批量连接").
+						Disabled(func() bool {
+							return matchCountFor(a.batchProto.Get()) == 0
+						}).
+						Style(stPrimaryBtn, s.Height(30), s.Padding(0, 13)).
+						OnClick(a.startBatchConnect).
+						Children(func() {
+							renderIcon(icPlay, 11, colAccentText)
+							ui.Text(func() string {
+								n := matchCountFor(a.batchProto.Get())
+								if n > 0 {
+									return fmt.Sprintf("批量连接 (%d)", n)
+								}
+								return "批量连接"
+							}).Style(s.NoWrap(true))
+						})
+
+					ui.ButtonBase().Label("退出批量模式").Tooltip("退出批量模式").Style(stGhostIconBtn).OnClick(a.toggleBatchMode).Children(func() {
+						renderIcon(icX, 14, s.Color{})
+					})
+				})
+			})
+		})
 	})
 }

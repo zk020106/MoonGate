@@ -150,6 +150,15 @@ type App struct {
 	updateInstalling *ui.Signal[bool]
 	updateProgress   *ui.Signal[float64]
 	updateStatusText *ui.Signal[string]
+
+	// Batch multi-connect
+	batchMode     *ui.Signal[bool]
+	batchSelected *ui.Signal[map[int]bool]
+	batchProto    *ui.Signal[string] // "ssh" | "file" | "db" | "rdp"
+	batchToolKey  *ui.Signal[string]
+	batchRunning  *ui.Signal[bool]
+	batchProgress *ui.Signal[string]
+	batchCancel   context.CancelFunc
 }
 
 type deleteConfirmState struct {
@@ -251,6 +260,13 @@ func NewApp(userDataDir, cacheDir string) *App {
 		updateInstalling: ui.NewSignal(false),
 		updateProgress:   ui.NewSignal(0.0),
 		updateStatusText: ui.NewSignal(""),
+
+		batchMode:     ui.NewSignal(false),
+		batchSelected: ui.NewSignalFunc(map[int]bool{}, nil),
+		batchProto:    ui.NewSignal("ssh"),
+		batchToolKey:  ui.NewSignal(""),
+		batchRunning:  ui.NewSignal(false),
+		batchProgress: ui.NewSignal(""),
 	}
 
 	a.displayedAssets = ui.NewMemoFunc(a.computeDisplayedAssets, nil)
@@ -1258,6 +1274,7 @@ func decodeDataURLPNG(dataURL string) []byte {
 }
 
 func (a *App) disconnect() {
+	a.stopBatchConnect()
 	a.stopHeartbeat()
 	a.mu.Lock()
 	a.client = nil
@@ -1268,6 +1285,8 @@ func (a *App) disconnect() {
 	a.history.Set([]bastion.AccessHistoryItem{})
 	a.allResources.Set([]bastion.ResourceItem{})
 	a.groupResources.Set([]bastion.ResourceItem{})
+	a.batchMode.Set(false)
+	a.batchSelected.Set(map[int]bool{})
 	a.drawerOpen.Set(false)
 	a.toast("info", "已断开")
 }
@@ -1764,27 +1783,32 @@ func (a *App) connectFromDrawer() {
 }
 
 func (a *App) executeConnect(c *bastion.Client, req bastion.ConnectRequest, detail *bastion.ServiceDetail) (string, error) {
+	msg, _, err := a.executeConnectTracked(c, req, detail, "")
+	return msg, err
+}
+
+func (a *App) executeConnectTracked(c *bastion.Client, req bastion.ConnectRequest, detail *bastion.ServiceDetail, bridgeJobID string) (string, string, error) {
 	if req.ToolType == 0 {
 		req.ToolType = 2
 	}
 	if req.ToolType == 1 {
 		param, _, err := c.GetParameter(req)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		exeName, err := a.launcher.LaunchAppProxy(c, param)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return fmt.Sprintf("已通过 %s 启动 %s", exeName, req.ResourceIP), nil
+		return fmt.Sprintf("已通过 %s 启动 %s", exeName, req.ResourceIP), "", nil
 	}
 
 	tool, ok := a.store.GetLocalToolConfig(req.LocalToolKey)
 	if !ok {
-		return "", fmt.Errorf("未找到本地工具: %s", req.LocalToolKey)
+		return "", "", fmt.Errorf("未找到本地工具: %s", req.LocalToolKey)
 	}
 	if !tool.IsReady() {
-		return "", fmt.Errorf("工具「%s」尚未配置本机路径", tool.Name)
+		return "", "", fmt.Errorf("工具「%s」尚未配置本机路径", tool.Name)
 	}
 
 	if detail == nil {
@@ -1795,7 +1819,7 @@ func (a *App) executeConnect(c *bastion.Client, req bastion.ConnectRequest, deta
 
 	param, _, err := c.GetParameter(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	accDisplay := req.AccountName
@@ -1809,6 +1833,7 @@ func (a *App) executeConnect(c *bastion.Client, req bastion.ConnectRequest, deta
 	}
 
 	meta := bastion.BridgeJob{
+		ID:          bridgeJobID,
 		ServerName:  req.ServerName,
 		ServerIP:    req.ResourceIP,
 		ServiceType: req.ServiceType,
@@ -1818,12 +1843,12 @@ func (a *App) executeConnect(c *bastion.Client, req bastion.ConnectRequest, deta
 	}
 
 	if _, err := a.launcher.LaunchLocalTool(c, param, tool, meta); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if pc := a.privacy.Peek(); pc.Enabled && pc.HideAddress {
-		return fmt.Sprintf("已通过 %s 发起连接", tool.Name), nil
+		return fmt.Sprintf("已通过 %s 发起连接", tool.Name), tool.Mode, nil
 	}
-	return fmt.Sprintf("已通过 %s 连接 %s", tool.Name, req.ResourceIP), nil
+	return fmt.Sprintf("已通过 %s 连接 %s", tool.Name, req.ResourceIP), tool.Mode, nil
 }
 
 func pickServerCarrierToolID(serviceType int, serverTools []bastion.LocalTool) int {
@@ -2456,5 +2481,497 @@ func (a *App) openUpdateReleasePage() {
 		if err := bastion.OpenURL(url); err != nil {
 			a.post(func() { a.toast("error", "无法打开浏览器: "+err.Error()) })
 		}
+	}()
+}
+
+// ---- Batch Multi-Connect ----
+
+type batchProtoMeta struct {
+	Key         string
+	Label       string
+	Category    string
+	ServiceType int
+}
+
+var batchProtos = []batchProtoMeta{
+	{Key: "ssh", Label: "SSH", Category: "terminal", ServiceType: 16},
+	{Key: "file", Label: "SFTP/FTP", Category: "file", ServiceType: 1},
+	{Key: "db", Label: "数据库", Category: "database", ServiceType: 8},
+	{Key: "rdp", Label: "RDP", Category: "desktop", ServiceType: 15},
+}
+
+func (a *App) toggleBatchMode() {
+	if a.batchMode.Peek() {
+		if a.batchRunning.Peek() {
+			a.stopBatchConnect()
+		}
+		a.batchMode.Set(false)
+		a.batchSelected.Set(map[int]bool{})
+		return
+	}
+	a.drawerOpen.Set(false)
+	a.batchMode.Set(true)
+	a.ensureBatchToolForProto(a.batchProto.Peek())
+}
+
+func (a *App) isBatchSelected(resID int) bool {
+	return a.batchSelected.Get()[resID]
+}
+
+func (a *App) toggleBatchSelect(resID int) {
+	cur := a.batchSelected.Peek()
+	next := make(map[int]bool, len(cur)+1)
+	for k, v := range cur {
+		if v {
+			next[k] = true
+		}
+	}
+	if next[resID] {
+		delete(next, resID)
+	} else {
+		next[resID] = true
+	}
+	a.batchSelected.Set(next)
+	a.autoPickBatchProto(next)
+}
+
+func (a *App) batchSelectAllVisible() {
+	vis := a.displayedAssets.Peek()
+	if len(vis) == 0 {
+		return
+	}
+	cur := a.batchSelected.Peek()
+	allSel := true
+	for _, r := range vis {
+		if !cur[r.ResourceID] {
+			allSel = false
+			break
+		}
+	}
+	next := make(map[int]bool, len(cur)+len(vis))
+	for k, v := range cur {
+		if v {
+			next[k] = true
+		}
+	}
+	if allSel {
+		for _, r := range vis {
+			delete(next, r.ResourceID)
+		}
+	} else {
+		for _, r := range vis {
+			next[r.ResourceID] = true
+		}
+	}
+	a.batchSelected.Set(next)
+	a.autoPickBatchProto(next)
+}
+
+func (a *App) clearBatchSelection() {
+	a.batchSelected.Set(map[int]bool{})
+}
+
+func (a *App) batchAllVisibleSelected() bool {
+	vis := a.displayedAssets.Get()
+	if len(vis) == 0 {
+		return false
+	}
+	sel := a.batchSelected.Get()
+	for _, r := range vis {
+		if !sel[r.ResourceID] {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) batchSelectedResources(sel map[int]bool) []bastion.ResourceItem {
+	if len(sel) == 0 {
+		return nil
+	}
+	seen := make(map[int]bool, len(sel))
+	var out []bastion.ResourceItem
+	for _, r := range a.displayedAssets.Peek() {
+		if sel[r.ResourceID] && !seen[r.ResourceID] {
+			seen[r.ResourceID] = true
+			out = append(out, r)
+		}
+	}
+	for _, r := range a.allResources.Peek() {
+		if sel[r.ResourceID] && !seen[r.ResourceID] {
+			seen[r.ResourceID] = true
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func batchMatchingService(r bastion.ResourceItem, proto string) *bastion.ServiceBrief {
+	switch proto {
+	case "ssh":
+		for i := range r.Services {
+			if r.Services[i].ServiceType == 16 {
+				return &r.Services[i]
+			}
+		}
+		for i := range r.Services {
+			if r.Services[i].ServiceType == 2 || r.Services[i].ServiceType == 10 {
+				return &r.Services[i]
+			}
+		}
+	case "file":
+		for i := range r.Services {
+			if r.Services[i].ServiceType == 16 {
+				return &r.Services[i]
+			}
+		}
+		for i := range r.Services {
+			if r.Services[i].ServiceType == 1 {
+				return &r.Services[i]
+			}
+		}
+	case "db":
+		for i := range r.Services {
+			if getProtocolVisual(r.Services[i].ServiceType).Group == "db" {
+				return &r.Services[i]
+			}
+		}
+	case "rdp":
+		for i := range r.Services {
+			if r.Services[i].ServiceType == 15 {
+				return &r.Services[i]
+			}
+		}
+		for i := range r.Services {
+			if r.Services[i].ServiceType == 17 {
+				return &r.Services[i]
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) autoPickBatchProto(sel map[int]bool) {
+	items := a.batchSelectedResources(sel)
+	if len(items) == 0 {
+		return
+	}
+	curProto := a.batchProto.Peek()
+	for _, r := range items {
+		if batchMatchingService(r, curProto) != nil {
+			a.ensureBatchToolForProto(curProto)
+			return
+		}
+	}
+	for _, pm := range batchProtos {
+		for _, r := range items {
+			if batchMatchingService(r, pm.Key) != nil {
+				a.batchProto.Set(pm.Key)
+				a.ensureBatchToolForProto(pm.Key)
+				return
+			}
+		}
+	}
+}
+
+func batchProtoCategory(proto string) (cat string, svcType int) {
+	for _, pm := range batchProtos {
+		if pm.Key == proto {
+			return pm.Category, pm.ServiceType
+		}
+	}
+	return "terminal", 16
+}
+
+func (a *App) batchToolsForProto(proto string, reactive bool) []bastion.LocalToolConfig {
+	cat, _ := batchProtoCategory(proto)
+	var all []bastion.LocalToolConfig
+	if reactive {
+		all = a.localTools.Get()
+	} else {
+		all = a.localTools.Peek()
+	}
+	var ready, unready []bastion.LocalToolConfig
+	for _, t := range all {
+		if t.Category != cat {
+			continue
+		}
+		if t.IsReady() {
+			ready = append(ready, t)
+		} else {
+			unready = append(unready, t)
+		}
+	}
+	return append(ready, unready...)
+}
+
+func (a *App) ensureBatchToolForProto(proto string) string {
+	tools := a.batchToolsForProto(proto, false)
+	curKey := a.batchToolKey.Peek()
+	for _, t := range tools {
+		if t.Key == curKey && t.IsReady() {
+			return curKey
+		}
+	}
+	_, svcType := batchProtoCategory(proto)
+	prefKey := a.preferredKeys.Peek()[strconv.Itoa(svcType)]
+	for _, t := range tools {
+		if t.Key == prefKey && t.IsReady() {
+			a.batchToolKey.Set(t.Key)
+			return t.Key
+		}
+	}
+	for _, t := range tools {
+		if t.IsReady() {
+			a.batchToolKey.Set(t.Key)
+			return t.Key
+		}
+	}
+	return ""
+}
+
+func (a *App) setBatchProto(proto string) {
+	a.batchProto.Set(proto)
+	a.ensureBatchToolForProto(proto)
+}
+
+func (a *App) stopBatchConnect() {
+	a.mu.Lock()
+	cancel := a.batchCancel
+	a.batchCancel = nil
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (a *App) startBatchConnect() {
+	if a.batchRunning.Peek() {
+		return
+	}
+	c, err := a.activeClient()
+	if err != nil {
+		a.toast("error", err.Error())
+		return
+	}
+
+	proto := a.batchProto.Peek()
+	toolKey := a.ensureBatchToolForProto(proto)
+	if toolKey == "" {
+		a.toast("error", "请先在「本地应用」配置该协议的客户端路径")
+		return
+	}
+	toolCfg, ok := a.store.GetLocalToolConfig(toolKey)
+	if !ok || !toolCfg.IsReady() {
+		a.toast("error", "所选客户端尚未配置本机路径")
+		return
+	}
+
+	selected := a.batchSelectedResources(a.batchSelected.Peek())
+	if len(selected) == 0 {
+		a.toast("info", "请先勾选要连接的主机")
+		return
+	}
+
+	type batchTarget struct {
+		res bastion.ResourceItem
+		svc bastion.ServiceBrief
+		ip  string
+	}
+	var targets []batchTarget
+	skipped := 0
+	for _, r := range selected {
+		svc := batchMatchingService(r, proto)
+		ip := a.resourceAddrPeek(r)
+		if svc == nil || ip == "" {
+			skipped++
+			continue
+		}
+		if !toolCfg.SupportsServiceType(svc.ServiceType) {
+			skipped++
+			continue
+		}
+		targets = append(targets, batchTarget{res: r, svc: *svc, ip: ip})
+	}
+	if len(targets) == 0 {
+		a.toast("error", "所选主机均不支持当前协议与客户端")
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.mu.Lock()
+	a.batchCancel = cancel
+	a.mu.Unlock()
+
+	a.batchRunning.Set(true)
+	a.batchProgress.Set(fmt.Sprintf("准备连接 %d 台...", len(targets)))
+	appSet := a.settings.Peek()
+	hostDir := a.launcher.HostRuntimeDir(c)
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.batchCancel = nil
+			a.mu.Unlock()
+			cancel()
+		}()
+
+		// Phase 1: prefetch GetService details concurrently (bounded to 4 workers)
+		details := make([]*bastion.ServiceDetail, len(targets))
+		detailErrs := make([]error, len(targets))
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for i, tgt := range targets {
+			wg.Add(1)
+			go func(idx int, svcID int) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					detailErrs[idx] = ctx.Err()
+					return
+				}
+				d, derr := c.GetService(svcID)
+				if derr != nil {
+					detailErrs[idx] = derr
+					return
+				}
+				details[idx] = &d
+			}(i, tgt.svc.ServiceID)
+		}
+		wg.Wait()
+
+		// Phase 2: launch sequentially with bridge-consumption handshake & tab warm-up stagger
+		succeeded := 0
+		failed := 0
+		cancelled := false
+		for i, tgt := range targets {
+			if ctx.Err() != nil {
+				cancelled = true
+				break
+			}
+			label := tgt.res.ResourceName
+			if pc := a.privacy.Peek(); pc.Enabled && pc.HideHostName {
+				label = fmt.Sprintf("主机 #%d", i+1)
+			}
+			a.post(func() {
+				a.batchProgress.Set(fmt.Sprintf("%d / %d · %s", i+1, len(targets), label))
+			})
+
+			if detailErrs[i] != nil || details[i] == nil {
+				failed++
+				continue
+			}
+			detail := details[i]
+
+			// Choose best default account (LastAccess -> first normal -> first)
+			var chosenAcc *bastion.ServiceAccount
+			if detail.LastAccess != nil && detail.LastAccess.AccountID != "" {
+				for j := range detail.Accounts {
+					if detail.Accounts[j].ID == detail.LastAccess.AccountID {
+						chosenAcc = &detail.Accounts[j]
+						break
+					}
+				}
+			}
+			if chosenAcc == nil {
+				for j := range detail.Accounts {
+					if !(detail.Accounts[j].IsPrivileged && detail.Accounts[j].OnlySwitchFromNormal) {
+						chosenAcc = &detail.Accounts[j]
+						break
+					}
+				}
+			}
+			if chosenAcc == nil && len(detail.Accounts) > 0 {
+				chosenAcc = &detail.Accounts[0]
+			}
+			if chosenAcc == nil {
+				failed++
+				continue
+			}
+
+			var accParams []bastion.AccountParamKV
+			if len(chosenAcc.ParamGroups) > 0 {
+				accParams = chosenAcc.ParamGroups[0]
+			}
+
+			req := bastion.ConnectRequest{
+				ServerName:    tgt.res.ResourceName,
+				ResourceIP:    tgt.ip,
+				ServiceID:     tgt.svc.ServiceID,
+				ServiceType:   tgt.svc.ServiceType,
+				AccountID:     chosenAcc.ID,
+				ToolType:      2,
+				LocalToolKey:  toolCfg.Key,
+				AccountParams: accParams,
+				ScreenSize:    appSet.RDPDefaultSize,
+				AccMode:       appSet.RDPDefaultMode,
+				RDPClipboard:  detail.RDPClipboard && appSet.RDPDefaultClip,
+				RDPDisk:       detail.RDPDisk && appSet.RDPDefaultDisk,
+			}
+			if req.RDPDisk {
+				req.DiskMap = appSet.RDPDefaultDrive
+			}
+
+			jobID := fmt.Sprintf("batch-%d-%d", time.Now().UnixNano(), i)
+			_, mode, cerr := a.executeConnectTracked(c, req, detail, jobID)
+			if cerr != nil {
+				failed++
+				continue
+			}
+			succeeded++
+
+			// Wait between launches so multi-tab clients (SecureCRT / Netcatty / Motty / Xshell)
+			// open the main window on tab #1 and cleanly attach all subsequent tabs without races.
+			if i+1 < len(targets) {
+				if strings.HasPrefix(mode, "bridge-") {
+					bastion.WaitBridgeJobConsumed(hostDir, jobID, 2500*time.Millisecond)
+					waitDur := 320 * time.Millisecond
+					if i == 0 {
+						waitDur = 900 * time.Millisecond
+					}
+					select {
+					case <-time.After(waitDur):
+					case <-ctx.Done():
+						cancelled = true
+					}
+				} else {
+					waitDur := 480 * time.Millisecond
+					if i == 0 {
+						waitDur = 1100 * time.Millisecond
+					}
+					select {
+					case <-time.After(waitDur):
+					case <-ctx.Done():
+						cancelled = true
+					}
+				}
+			}
+		}
+
+		a.post(func() {
+			a.batchRunning.Set(false)
+			a.batchProgress.Set("")
+			a.refreshSidebarHistory()
+
+			if cancelled {
+				a.toast("info", fmt.Sprintf("已停止批量连接（已启动 %d / %d 台）", succeeded, len(targets)))
+				return
+			}
+			var parts []string
+			parts = append(parts, fmt.Sprintf("已通过 %s 启动 %d 台", toolCfg.Name, succeeded))
+			if failed > 0 {
+				parts = append(parts, fmt.Sprintf("失败 %d 台", failed))
+			}
+			if skipped > 0 {
+				parts = append(parts, fmt.Sprintf("跳过 %d 台", skipped))
+			}
+			kind := "success"
+			if succeeded == 0 {
+				kind = "error"
+			}
+			a.toast(kind, strings.Join(parts, "，"))
+		})
 	}()
 }

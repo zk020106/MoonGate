@@ -2,6 +2,15 @@
 
 All notable changes to **BastionHub** will be documented in this file.
 
+## [0.2.2] - 2026-12-25
+
+### Added
+- **Batch Multi-Connect**: Added a toolbar **Batch** mode supporting multi-selection across both Table and Card views (row/card checkboxes, header select-all for current filter/group/favorites, and a docked bottom action bar).
+- **Universal Multi-Client Batch Launch**: Launch multiple hosts into tabs with any configured client (`SecureCRT`, `Netcatty`, `Motty`, `Xshell`, `PuTTY`, `DBX`, `WinSCP`, `Motty SFTP`, `mstsc`, etc.), with per-protocol matching counts (`SSH`, `SFTP/FTP`, `Database`, `RDP`), an inline `.exe`-icon client switcher, live launch progress, and one-click cancellation.
+
+### Improved
+- Hardened local protocol bridge queue (`bridge_jobs.json`) with atomic rename writes, FIFO matching by host/username, and consumption waiting so staggered batch launches reuse the single-instance `tunnel.exe` reliably without tab title mix-ups.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed
