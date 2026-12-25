@@ -75,14 +75,14 @@ jobs:
               EXTRA_ARGS+=(--prerelease)
             fi
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --draft --title "BastionHub $TAG" --generate-notes "${EXTRA_ARGS[@]}"
+              --draft --title "MoonGate $TAG" --generate-notes "${EXTRA_ARGS[@]}"
           fi
 
       - name: Build Windows amd64 (Pure Go, zero WebView2)
         env:
           GH_TOKEN: ${{ github.token }}
           GOFLAGS: "-tags=mygo_nowebview"
-          MYGO_LDFLAGS: "-X bastion-ui/internal/bastion.DefaultUpdateRepo=${{ github.repository }}"
+          MYGO_LDFLAGS: "-X moongate/internal/bastion.DefaultUpdateRepo=${{ github.repository }}"
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
           HAS_UPDATES=$(jq -r 'if (.updates.publicKey // "") != "" and (.updates.github // "") != "" then "yes" else "no" end' mygo.json)
@@ -99,10 +99,10 @@ jobs:
           TAG: ${{ needs.verify.outputs.tag }}
         run: |
           mkdir -p dist
-          cp build/windows-amd64/BastionHub.exe dist/BastionHub.exe
+          cp build/windows-amd64/MoonGate.exe dist/MoonGate.exe
           cp build/windows-amd64/*-setup-*.exe dist/
-          (cd build/windows-amd64 && zip -9 "../../dist/BastionHub-${TAG}-windows-amd64.zip" BastionHub.exe)
-          zip -u "dist/BastionHub-${TAG}-windows-amd64.zip" README.md
+          (cd build/windows-amd64 && zip -9 "../../dist/MoonGate-${TAG}-windows-amd64.zip" MoonGate.exe)
+          zip -u "dist/MoonGate-${TAG}-windows-amd64.zip" README.md
           (cd dist && sha256sum * > SHA256SUMS.txt)
           ls -lh dist/
 

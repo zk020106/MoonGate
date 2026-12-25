@@ -19,7 +19,7 @@ import (
 
 // DefaultUpdateRepo can be injected at CI build time with:
 //
-//	MYGO_LDFLAGS="-X bastion-ui/internal/bastion.DefaultUpdateRepo=owner/repo"
+//	MYGO_LDFLAGS="-X moongate/internal/bastion.DefaultUpdateRepo=owner/repo"
 var DefaultUpdateRepo = ""
 
 // ErrUpdateRepoNotConfigured is returned when neither signed MyGo updates nor a GitHub repo is configured.
@@ -218,7 +218,7 @@ func checkGitHubReleaseAPI(ctx context.Context, apiBase, repo, currentVersion st
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "BastionHub/"+strings.TrimSpace(currentVersion))
+	req.Header.Set("User-Agent", "MoonGate/"+strings.TrimSpace(currentVersion))
 
 	hc := &http.Client{
 		Timeout: 15 * time.Second,
@@ -343,10 +343,10 @@ func DownloadReleaseAsset(ctx context.Context, assetURL, assetName string, onPro
 	}
 	safeName := filepath.Base(strings.TrimSpace(assetName))
 	if safeName == "" || safeName == "." || safeName == string(filepath.Separator) {
-		safeName = "BastionHub-update.exe"
+		safeName = "MoonGate-update.exe"
 	}
 
-	dir := filepath.Join(os.TempDir(), "BastionHub-Update")
+	dir := filepath.Join(os.TempDir(), "MoonGate-Update")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -357,7 +357,7 @@ func DownloadReleaseAsset(ctx context.Context, assetURL, assetName string, onPro
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "BastionHub-Updater")
+	req.Header.Set("User-Agent", "MoonGate-Updater")
 
 	hc := &http.Client{
 		Transport: &http.Transport{

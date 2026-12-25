@@ -1,7 +1,7 @@
 package nativeui
 
 import (
-	"bastion-ui/internal/bastion"
+	"moongate/internal/bastion"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )

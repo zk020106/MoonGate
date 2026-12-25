@@ -263,7 +263,7 @@ func DefaultLocalTools() []LocalToolConfig {
 }
 
 // TunnelNameForDBXBridge picks the best tunnel.exe adapter for each DB serviceType
-// so tunnel.exe invokes our bastion-bridge.exe with clean host/port/user/pass arguments.
+// so tunnel.exe invokes our moongate-bridge.exe with clean host/port/user/pass arguments.
 func TunnelNameForDBXBridge(serviceType int) string {
 	switch serviceType {
 	case 8:

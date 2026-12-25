@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"bastion-ui/internal/bastion"
+	"moongate/internal/bastion"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -327,21 +327,21 @@ func TestNativeUIAllViewsAndHygiene(t *testing.T) {
 		t.Fatalf("expected update settings controls, got: %v", tt.Texts())
 	}
 	app.updateAvailable.Set(&bastion.UpdateRelease{
-		Version:     "0.3.0",
-		TagName:     "v0.3.0",
-		Name:        "BastionHub v0.3.0",
+		Version:     "0.4.0",
+		TagName:     "v0.4.0",
+		Name:        "MoonGate v0.4.0",
 		Notes:       "- 修复连接抽屉与托盘细节\n- 新增自定义主题色与检测更新功能",
-		HTMLURL:     "https://github.com/example/bastionhub/releases/tag/v0.3.0",
-		AssetName:   "bastionhub-setup-0.3.0-amd64.exe",
-		AssetURL:    "https://github.com/example/bastionhub/releases/download/v0.3.0/bastionhub-setup-0.3.0-amd64.exe",
+		HTMLURL:     "https://github.com/example/moongate/releases/tag/v0.4.0",
+		AssetName:   "moongate-setup-0.4.0-amd64.exe",
+		AssetURL:    "https://github.com/example/moongate/releases/download/v0.4.0/moongate-setup-0.4.0-amd64.exe",
 		AssetSize:   5400000,
 		PublishedAt: time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC),
 	})
-	app.updateStatusText.Set("发现新版本 v0.3.0")
+	app.updateStatusText.Set("发现新版本 v0.4.0")
 	tt.Frame()
 	saveSnapshot(t, tt, "14-settings-maintenance-light")
 
-	if err := tt.Click("更新 v0.3.0"); err != nil {
+	if err := tt.Click("更新 v0.4.0"); err != nil {
 		t.Fatalf("open update modal: %v", err)
 	}
 	if !tt.HasText("发现新版本") || !tt.HasText("下载并安装") {

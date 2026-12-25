@@ -1,6 +1,13 @@
 # Changelog
 
-All notable changes to **BastionHub** will be documented in this file.
+All notable changes to **MoonGate（运维客户端）** (formerly BastionHub) will be documented in this file.
+
+## [0.3.0] - 2026-12-25
+
+### Changed
+- **Project Rebrand**: Renamed the project, executable, installer, bundle identifier, and GitHub repository from `BastionHub` to **MoonGate** (`MoonGate.exe`, `moongate-setup-*-amd64.exe`, `com.mochou.moongate`, `zk020106/MoonGate`).
+- **Chinese UI Display Name**: Unified all in-app UI labels, window title, sidebar header, system tray menu/tooltip, and settings copy to **运维客户端**.
+- **Seamless Local Config Migration**: Automatically migrates existing local profiles, tool paths, and preferences from legacy `%APPDATA%\BastionHub\bastionhub.json` to `%APPDATA%\MoonGate\moongate.json` on first launch.
 
 ## [0.2.2] - 2026-12-25
 

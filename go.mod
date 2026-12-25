@@ -1,4 +1,4 @@
-module bastion-ui
+module moongate
 
 go 1.27.3
 

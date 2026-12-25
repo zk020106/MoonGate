@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -97,7 +98,7 @@ func TestTunnelPayloadCryptoAndRewrite(t *testing.T) {
 		t.Fatalf("round-trip mismatch:\nkey=%x\npayload=%s", gotKey, gotPayload)
 	}
 
-	rewritten, err := RewriteTunnelPayload(gotPayload, "MYSQL", `C:\Users\test\bastion-bridge.exe`)
+	rewritten, err := RewriteTunnelPayload(gotPayload, "MYSQL", `C:\Users\test\moongate-bridge.exe`)
 	if err != nil {
 		t.Fatalf("RewriteTunnelPayload failed: %v", err)
 	}
@@ -110,7 +111,7 @@ func TestTunnelPayloadCryptoAndRewrite(t *testing.T) {
 	if want := `"toolname":"MYSQL"`; !containsStr(rewritten, want) {
 		t.Fatalf("missing %s in %s", want, rewritten)
 	}
-	if want := `"toolpath":"C:\\Users\\test\\bastion-bridge.exe"`; !containsStr(rewritten, want) {
+	if want := `"toolpath":"C:\\Users\\test\\moongate-bridge.exe"`; !containsStr(rewritten, want) {
 		t.Fatalf("missing %s in %s", want, rewritten)
 	}
 }
@@ -232,7 +233,7 @@ func TestSemverAndGitHubUpdateCheck(t *testing.T) {
 		}
 	}
 
-	if got := NormalizeGitHubRepo("https://github.com/octocat/BastionHub.git"); got != "octocat/BastionHub" {
+	if got := NormalizeGitHubRepo("https://github.com/octocat/MoonGate.git"); got != "octocat/MoonGate" {
 		t.Fatalf("NormalizeGitHubRepo url = %q", got)
 	}
 	if got := NormalizeGitHubRepo("invalid-single-token"); got != "" {
@@ -242,35 +243,35 @@ func TestSemverAndGitHubUpdateCheck(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/repos/octocat/BastionHub/releases/latest":
+		case "/repos/octocat/MoonGate/releases/latest":
 			_, _ = w.Write([]byte(`{
-				"tag_name": "v0.3.0",
-				"name": "BastionHub v0.3.0",
+				"tag_name": "v0.4.0",
+				"name": "MoonGate v0.4.0",
 				"body": "### Fixed\n- Bug fix",
-				"html_url": "https://github.com/octocat/BastionHub/releases/tag/v0.3.0",
+				"html_url": "https://github.com/octocat/MoonGate/releases/tag/v0.4.0",
 				"draft": false,
 				"prerelease": false,
 				"assets": [
-					{"name": "BastionHub-v0.3.0-windows-amd64.zip", "browser_download_url": "https://github.com/octocat/BastionHub/releases/download/v0.3.0/BastionHub-v0.3.0-windows-amd64.zip", "size": 7000000},
-					{"name": "bastionhub-setup-0.3.0-amd64.exe", "browser_download_url": "https://github.com/octocat/BastionHub/releases/download/v0.3.0/bastionhub-setup-0.3.0-amd64.exe", "size": 5200000}
+					{"name": "MoonGate-v0.4.0-windows-amd64.zip", "browser_download_url": "https://github.com/octocat/MoonGate/releases/download/v0.4.0/MoonGate-v0.4.0-windows-amd64.zip", "size": 7000000},
+					{"name": "moongate-setup-0.4.0-amd64.exe", "browser_download_url": "https://github.com/octocat/MoonGate/releases/download/v0.4.0/moongate-setup-0.4.0-amd64.exe", "size": 5200000}
 				]
 			}`))
-		case "/repos/octocat/BastionHub/releases":
+		case "/repos/octocat/MoonGate/releases":
 			_, _ = w.Write([]byte(`[
 				{
-					"tag_name": "v0.4.0-beta.1",
-					"name": "v0.4.0-beta.1",
+					"tag_name": "v0.5.0-beta.1",
+					"name": "v0.5.0-beta.1",
 					"body": "Beta build",
-					"html_url": "https://github.com/octocat/BastionHub/releases/tag/v0.4.0-beta.1",
+					"html_url": "https://github.com/octocat/MoonGate/releases/tag/v0.5.0-beta.1",
 					"draft": false,
 					"prerelease": true,
 					"assets": [
-						{"name": "BastionHub.exe", "browser_download_url": "https://github.com/octocat/BastionHub/releases/download/v0.4.0-beta.1/BastionHub.exe", "size": 16000000}
+						{"name": "MoonGate.exe", "browser_download_url": "https://github.com/octocat/MoonGate/releases/download/v0.5.0-beta.1/MoonGate.exe", "size": 16000000}
 					]
 				},
 				{
-					"tag_name": "v0.3.0",
-					"name": "v0.3.0",
+					"tag_name": "v0.4.0",
+					"name": "v0.4.0",
 					"draft": false,
 					"prerelease": false,
 					"assets": []
@@ -283,24 +284,56 @@ func TestSemverAndGitHubUpdateCheck(t *testing.T) {
 	defer srv.Close()
 
 	ctx := context.Background()
-	rel, err := checkGitHubReleaseAPI(ctx, srv.URL, "octocat/BastionHub", "0.2.0", false)
+	rel, err := checkGitHubReleaseAPI(ctx, srv.URL, "octocat/MoonGate", "0.3.0", false)
 	if err != nil || rel == nil {
-		t.Fatalf("expected update v0.3.0, got rel=%+v err=%v", rel, err)
+		t.Fatalf("expected update v0.4.0, got rel=%+v err=%v", rel, err)
 	}
-	if rel.Version != "0.3.0" || rel.AssetName != "bastionhub-setup-0.3.0-amd64.exe" {
+	if rel.Version != "0.4.0" || rel.AssetName != "moongate-setup-0.4.0-amd64.exe" {
 		t.Fatalf("unexpected release asset pick: %+v", rel)
 	}
 
 	// Already up to date -> nil
-	none, err := checkGitHubReleaseAPI(ctx, srv.URL, "octocat/BastionHub", "0.3.0", false)
+	none, err := checkGitHubReleaseAPI(ctx, srv.URL, "octocat/MoonGate", "0.4.0", false)
 	if err != nil || none != nil {
 		t.Fatalf("expected nil when up-to-date, got rel=%+v err=%v", none, err)
 	}
 
-	// Prerelease opt-in discovers 0.4.0-beta.1
-	beta, err := checkGitHubReleaseAPI(ctx, srv.URL, "octocat/BastionHub", "0.3.0", true)
-	if err != nil || beta == nil || beta.Version != "0.4.0-beta.1" || !beta.Prerelease {
-		t.Fatalf("expected beta release 0.4.0-beta.1, got rel=%+v err=%v", beta, err)
+	// Prerelease opt-in discovers 0.5.0-beta.1
+	beta, err := checkGitHubReleaseAPI(ctx, srv.URL, "octocat/MoonGate", "0.4.0", true)
+	if err != nil || beta == nil || beta.Version != "0.5.0-beta.1" || !beta.Prerelease {
+		t.Fatalf("expected beta release 0.5.0-beta.1, got rel=%+v err=%v", beta, err)
+	}
+}
+
+func TestStoreMigratesLegacyBastionHubConfig(t *testing.T) {
+	root := t.TempDir()
+	legacyDir := filepath.Join(root, "BastionHub")
+	newDir := filepath.Join(root, "MoonGate")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyJSON := `{
+		"profiles": [{"id": "p1", "name": "Prod", "baseUrl": "https://192.0.2.10", "username": "ops"}],
+		"localToolPaths": {"netcatty": "C:\\Tools\\Netcatty.exe"},
+		"settings": {"updateRepo": "zk020106/BastionHub", "heartbeatSec": 15}
+	}`
+	if err := os.WriteFile(filepath.Join(legacyDir, "bastionhub.json"), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := NewStore(newDir)
+	profiles := st.ListProfiles()
+	if len(profiles) != 1 || profiles[0].Name != "Prod" {
+		t.Fatalf("expected migrated profile, got %+v", profiles)
+	}
+	if got := st.Settings().UpdateRepo; got != "" {
+		t.Fatalf("expected legacy repo zk020106/BastionHub cleared on migration, got %q", got)
+	}
+	if got := st.Settings().HeartbeatSec; got != 15 {
+		t.Fatalf("expected migrated heartbeat 15s, got %d", got)
+	}
+	if _, err := os.Stat(filepath.Join(newDir, "moongate.json")); err != nil {
+		t.Fatalf("expected moongate.json persisted after migration: %v", err)
 	}
 }
 

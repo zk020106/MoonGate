@@ -184,7 +184,7 @@ func popMatchingBridgeJob(cacheDir string, wantDB bool, titleHint, userHint stri
 }
 
 // MaybeRunBridge checks if the current executable was invoked by tunnel.exe as a bridge shim
-// (either named putty.exe inside runtime/<host>/, or bastion-bridge.exe, or passed tunnel flags).
+// (either named putty.exe inside runtime/<host>/, or moongate-bridge.exe / legacy bastion-bridge.exe, or passed tunnel flags).
 // Returns true if it handled the bridge invocation and the process should exit immediately.
 func MaybeRunBridge(args []string, fallbackDir string) bool {
 	if len(args) == 0 {
@@ -196,10 +196,11 @@ func MaybeRunBridge(args []string, fallbackDir string) bool {
 	}
 	base := strings.ToLower(filepath.Base(exePath))
 	exeDir := filepath.Dir(exePath)
-	isBridgeBinary := base == "bastion-bridge.exe" ||
+	isBridgeBinary := base == "moongate-bridge.exe" ||
+		base == "bastion-bridge.exe" ||
 		(base == "putty.exe" && fileExists(filepath.Join(exeDir, "putty-orig.exe")))
 
-	// Also detect tunnel.exe CLI invocation patterns even if invoked directly via BastionHub.exe.
+	// Also detect tunnel.exe CLI invocation patterns even if invoked directly via MoonGate.exe.
 	hasPuttyArgs := containsAnyArg(args[1:], "-ssh", "-telnet", "-rlogin")
 	hasFileURIArgs := hasPrefixArg(args[1:], "ftp://") || hasPrefixArg(args[1:], "sftp://")
 	hasMysqlArgs := hasPrefixArg(args[1:], "-h127.0.0.1") || containsAnyArg(args[1:], "-h")
@@ -209,7 +210,7 @@ func MaybeRunBridge(args []string, fallbackDir string) bool {
 		return false
 	}
 
-	// Prefer the host runtime directory beside putty.exe / bastion-bridge.exe so bridge_jobs.json
+	// Prefer the host runtime directory beside putty.exe / moongate-bridge.exe so bridge_jobs.json
 	// is always found regardless of executable rename or mygo PathCache behavior.
 	jobDir := exeDir
 	if !fileExists(bridgeJobsFilePath(jobDir)) && fallbackDir != "" && fileExists(bridgeJobsFilePath(fallbackDir)) {

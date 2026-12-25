@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"bastion-ui/internal/bastion"
+	"moongate/internal/bastion"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -573,7 +573,7 @@ func (a *App) renderSettingsSystem() {
 	trayDisabled := func() bool { return !a.settings.Get().EnableTray }
 
 	settingsSection(icMonitor, "启动与系统托盘", func() {
-		settingsRow("开机自动启动", "登录 Windows 时自动运行 BastionHub", func() {
+		settingsRow("开机自动启动", "登录 Windows 时自动运行运维客户端", func() {
 			bindBoolSwitch(
 				"开机自动启动",
 				a.openAtLogin.Get,
@@ -949,7 +949,7 @@ func (a *App) renderSettingsShortcuts() {
 	})
 
 	settingsSection(icKeyboard, "快捷键", func() {
-		settingsRow("全局唤起主窗口", "在任意应用中按组合键显示或隐藏 BastionHub", func() {
+		settingsRow("全局唤起主窗口", "在任意应用中按组合键显示或隐藏运维客户端", func() {
 			bindBoolSwitch(
 				"全局唤起主窗口",
 				func() bool { return a.settings.Get().GlobalShortcutEnabled },
@@ -1118,7 +1118,7 @@ func (a *App) renderSettingsDataAndAbout() {
 				ui.Image(svgAppLogo).Style(s.Width(34), s.Height(34), s.NoShrink(true))
 				ui.Column().Style(s.Gap(2), s.MinWidth(0)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Text("BastionHub").Style(s.FontSize(13.5), s.FontWeight(s.Bold))
+						ui.Text("运维客户端").Style(s.FontSize(13.5), s.FontWeight(s.Bold))
 						ui.Text("v" + a.appVersion()).Style(
 							s.Padding(1, 7), s.Radius(999),
 							s.Background(colAccentSoft), s.TextColor(colAccent),

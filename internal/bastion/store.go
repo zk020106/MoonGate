@@ -206,7 +206,7 @@ type AppConfig struct {
 	Settings          *AppSettings      `json:"settings,omitempty"`
 }
 
-// Store persists AppConfig to UserData/bastionhub.json.
+// Store persists AppConfig to UserData/moongate.json (auto-migrating legacy BastionHub configs).
 type Store struct {
 	mu           sync.RWMutex
 	filePath     string
@@ -216,7 +216,7 @@ type Store struct {
 
 func NewStore(userDataDir string) *Store {
 	s := &Store{
-		filePath:     filepath.Join(userDataDir, "bastionhub.json"),
+		filePath:     filepath.Join(userDataDir, "moongate.json"),
 		defaultTools: DefaultLocalTools(),
 		cfg: AppConfig{
 			Profiles:          []Profile{},
@@ -249,7 +249,25 @@ func (s *Store) load() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if data, err := os.ReadFile(s.filePath); err == nil {
+	data, err := os.ReadFile(s.filePath)
+	migrated := false
+	if err != nil && os.IsNotExist(err) {
+		// Seamlessly migrate legacy BastionHub configs when upgrading to MoonGate.
+		userDir := filepath.Dir(s.filePath)
+		legacyCandidates := []string{
+			filepath.Join(userDir, "bastionhub.json"),
+			filepath.Join(filepath.Dir(userDir), "BastionHub", "bastionhub.json"),
+		}
+		for _, legacy := range legacyCandidates {
+			if b, rerr := os.ReadFile(legacy); rerr == nil && len(b) > 0 {
+				data = b
+				err = nil
+				migrated = true
+				break
+			}
+		}
+	}
+	if err == nil {
 		defPriv := DefaultPrivacyConfig()
 		defSet := DefaultAppSettings()
 		cfg := AppConfig{
@@ -272,9 +290,15 @@ func (s *Store) load() {
 			}
 			if cfg.Settings != nil {
 				norm := cfg.Settings.Normalized()
+				if migrated && strings.EqualFold(NormalizeGitHubRepo(norm.UpdateRepo), "zk020106/bastionhub") {
+					norm.UpdateRepo = ""
+				}
 				cfg.Settings = &norm
 			}
 			s.cfg = cfg
+			if migrated {
+				_ = s.saveLocked()
+			}
 		}
 	}
 }

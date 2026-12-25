@@ -6,6 +6,9 @@
 mygo_windows_*.syso
 bastion_config.json
 bastionhub.json
+moongate.json
+BastionHub.exe
+MoonGate.exe
 mygo-update.key
 *.log
 .DS_Store

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"bastion-ui/internal/bastion"
+	"moongate/internal/bastion"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )

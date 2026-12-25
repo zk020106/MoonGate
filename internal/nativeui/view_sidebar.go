@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"bastion-ui/internal/bastion"
+	"moongate/internal/bastion"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -92,7 +92,7 @@ func (a *App) renderSidebar() {
 			// Brand row
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(9), s.Padding(0, 2)).Children(func() {
 				ui.Image(svgAppLogo).Style(s.Width(26), s.Height(26), s.NoShrink(true))
-				ui.Text("BastionHub").Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1))
+				ui.Text("运维客户端").Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1))
 				ui.ButtonBase().Label("快速连接").Tooltip("快速连接 (Ctrl+K)").Style(stGhostIconBtn).OnClick(func() {
 					if !a.status.Peek().Connected {
 						a.toast("info", "请先连接堡垒机")

@@ -14,7 +14,7 @@ import (
 )
 
 // Launcher manages per-host runtime binaries (tunnel.exe, app.exe, putty-orig.exe)
-// plus our self-hosted bridge shim (putty.exe & bastion-bridge.exe), and rewrites
+// plus our self-hosted bridge shim (putty.exe & moongate-bridge.exe), and rewrites
 // tunnel.exe's AES-128-CBC XML payload to use 100% local tool paths.
 type Launcher struct {
 	mu       sync.Mutex
@@ -135,11 +135,11 @@ func (l *Launcher) EnsureRuntime(client *Client) (string, error) {
 		}
 	}
 
-	// Sync our own executable as putty.exe & bastion-bridge.exe so tunnel.exe can invoke our
+	// Sync our own executable as putty.exe & moongate-bridge.exe so tunnel.exe can invoke our
 	// Netcatty / DBX / PuTTY bridge with zero extra binaries.
 	if selfExe, err := os.Executable(); err == nil && fileExists(selfExe) {
 		_ = syncExecutable(selfExe, filepath.Join(hostDir, "putty.exe"))
-		_ = syncExecutable(selfExe, filepath.Join(hostDir, "bastion-bridge.exe"))
+		_ = syncExecutable(selfExe, filepath.Join(hostDir, "moongate-bridge.exe"))
 	}
 
 	return hostDir, nil
@@ -247,7 +247,7 @@ func (l *Launcher) LaunchLocalTool(client *Client, hexParam string, tool LocalTo
 		}
 		if meta.ServiceType == 1 {
 			overrideName = "FILEZILLA"
-			overridePath = filepath.Join(hostDir, "bastion-bridge.exe")
+			overridePath = filepath.Join(hostDir, "moongate-bridge.exe")
 		} else {
 			overrideName = "PUTTY"
 			overridePath = filepath.Join(hostDir, "putty.exe")
@@ -272,7 +272,7 @@ func (l *Launcher) LaunchLocalTool(client *Client, hexParam string, tool LocalTo
 			return "", err
 		}
 		overrideName = TunnelNameForDBXBridge(meta.ServiceType)
-		overridePath = filepath.Join(hostDir, "bastion-bridge.exe")
+		overridePath = filepath.Join(hostDir, "moongate-bridge.exe")
 
 	default: // "tunnel" — direct local tool path (Xshell, SecureCRT, Navicat, WinSCP, Motty, MySQL, mstsc, etc.)
 		if !tool.Builtin && overridePath == "" {

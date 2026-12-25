@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"bastion-ui/internal/bastion"
+	"moongate/internal/bastion"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -397,7 +397,7 @@ func (a *App) syncTray() {
 	}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{
-			Label: "显示 BastionHub",
+			Label: "显示运维客户端",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ShowMainWindow()
 			},
@@ -438,7 +438,7 @@ func (a *App) syncTray() {
 		},
 		mygo.Separator(),
 		{
-			Label: "退出 BastionHub",
+			Label: "退出运维客户端",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				mygo.App.Quit()
 			},
@@ -446,9 +446,9 @@ func (a *App) syncTray() {
 	})
 
 	tr, err := mygo.NewTray(mygo.TrayOptions{
-		ID:      "bastionhub-main",
+		ID:      "moongate-main",
 		Icon:    icon,
-		ToolTip: "BastionHub",
+		ToolTip: "运维客户端",
 	})
 	if err != nil {
 		return
@@ -620,7 +620,7 @@ func (a *App) appVersion() string {
 			return v
 		}
 	}
-	return "0.2.0"
+	return "0.3.0"
 }
 
 func (a *App) togglePrivacyMode() {
@@ -2236,7 +2236,7 @@ func (a *App) exportLocalConfig() {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:      w,
 			Title:       "导出本地配置",
-			DefaultPath: "bastionhub-settings.json",
+			DefaultPath: "moongate-settings.json",
 			Filters: []mygo.FileFilter{
 				{Name: "JSON 配置 (*.json)", Extensions: []string{"json"}},
 			},
@@ -2412,7 +2412,7 @@ func (a *App) installAvailableUpdate() {
 					return
 				}
 				a.updateModalOpen.Set(false)
-				a.toast("success", "更新完成，正在重启 BastionHub...")
+				a.toast("success", "更新完成，正在重启运维客户端...")
 				go func() {
 					time.Sleep(400 * time.Millisecond)
 					mygo.App.Relaunch()

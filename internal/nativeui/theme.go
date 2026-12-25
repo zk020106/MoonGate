@@ -1,4 +1,4 @@
-// Package nativeui implements BastionHub's pure-Go GPU-rendered desktop UI
+// Package nativeui implements MoonGate's pure-Go GPU-rendered desktop UI
 // using github.com/egoist/mygo/ui and github.com/egoist/mygo/style (zero WebView2).
 package nativeui
 
@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"bastion-ui/internal/bastion"
+	"moongate/internal/bastion"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )

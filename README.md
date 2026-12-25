@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="resources/icon.png" alt="BastionHub" width="84" height="84" />
+<img src="resources/icon.png" alt="MoonGate" width="84" height="84" />
 
-# BastionHub
+# MoonGate（运维客户端）
 
 **纯 Go 原生 GPU 渲染的启明星辰天玥运维安全网关（USM V6.0）Windows 桌面客户端**
 
@@ -30,7 +30,7 @@
   - **批量多选连接**：点击工具栏「批量」即可勾选多台主机（支持全选当前筛选/资源组/收藏夹），按协议（SSH / SFTP / 数据库 / RDP）自由指定 **SecureCRT、Netcatty、Motty、Xshell、PuTTY、DBX、WinSCP、mstsc** 等任意客户端一键多标签同时拉起，支持实时进度显示与随时停止。
   - **`Ctrl+K` 悬浮快连面板**：按最近访问智能排序，全键盘上下选择、`Enter` 一键直连、`Tab` 展开右侧连接配置抽屉。
 - **纯本地应用集成（绝不写云端）**
-  - 所有本地 `.exe` 路径与协议默认偏好**严格保存在本机**（`%APPDATA%\BastionHub\bastionhub.json`），永不调用堡垒机 `updateLocalTool`，彻底解决多人共用同一堡垒机账号时工具路径互相覆盖的问题。
+  - 所有本地 `.exe` 路径与协议默认偏好**严格保存在本机**（`%APPDATA%\MoonGate\moongate.json`，升级时自动迁移旧版配置），永不调用堡垒机 `updateLocalTool`，彻底解决多人共用同一堡垒机账号时工具路径互相覆盖的问题。
   - 自动扫描 Windows 注册表与常见安装目录，原生提取 64×64 `.exe` 应用图标并缓存为 GPU 纹理。
   - 自托管零外置依赖协议桥接：透明拦截并重写隧道参数，原生拉起 **Netcatty**、**Motty / Motty SFTP**、**DBX**（一次性深链 `one_time=true`）等现代客户端，同时完整兼容传统客户端。
 - **GPU 高斯模糊隐私模式**
@@ -81,7 +81,7 @@
 
 - **操作系统**：Windows 10 / 11（64 位）
 - **Go**：`1.27.3` 或更高版本（无需 Node.js、无需 CGO、无需 WebView2 SDK）
-- **安装包打包（可选）**：如需生成 `bastionhub-setup-*.exe` 安装包，需本机安装 [NSIS](https://nsis.sourceforge.io/)（`makensis`）
+- **安装包打包（可选）**：如需生成 `moongate-setup-*.exe` 安装包，需本机安装 [NSIS](https://nsis.sourceforge.io/)（`makensis`）
 
 ### 运行测试
 
@@ -93,7 +93,7 @@ go test -v ./...
 ### 编译纯 Go 可执行文件
 
 ```powershell
-go build -tags mygo_nowebview -ldflags "-H=windowsgui -s -w" -o BastionHub.exe .
+go build -tags mygo_nowebview -ldflags "-H=windowsgui -s -w" -o MoonGate.exe .
 ```
 
 ### 使用 MyGo CLI 完整打包（可执行文件 + NSIS 安装包）
@@ -106,8 +106,8 @@ go tool mygo build
 ```
 
 构建完成后产物位于 `build/windows-amd64/`：
-- `BastionHub.exe` — 单文件便携版
-- `bastionhub-setup-0.2.0-amd64.exe` — Windows 安装包（自动注册卸载与启动项清理）
+- `MoonGate.exe` — 单文件便携版
+- `moongate-setup-0.3.0-amd64.exe` — Windows 安装包（自动注册卸载与启动项清理）
 
 ---
 
@@ -120,11 +120,11 @@ go tool mygo build
 
 ### 发布新版本（开箱即用，无需额外 Secret）
 
-1. 更新 `mygo.json` 中的 `version`（例如 `"0.2.1"`）并在 `CHANGELOG.md` 补充对应章节；
+1. 更新 `mygo.json` 中的 `version`（例如 `"0.3.1"`）并在 `CHANGELOG.md` 补充对应章节；
 2. 提交并推送标签：
    ```bash
-   git tag v0.2.1
-   git push origin v0.2.1
+   git tag v0.3.1
+   git push origin v0.3.1
    ```
 3. Actions 完成后会自动发布 Release，用户端即可在软件内收到更新提示并一键下载新版安装包（带 `-beta` / `-rc` 的标签会自动标记为 Pre-release）。
 
@@ -147,8 +147,8 @@ go tool mygo build
 
 ## 本地数据与安全说明
 
-- **配置文件**：`%APPDATA%\BastionHub\bastionhub.json`（权限 `0600`），仅存储于本机，包含堡垒机环境、本地工具路径、外观、隐私与连接偏好。
-- **运行时缓存**：`%LOCALAPPDATA%\BastionHub\runtime\<host>\`，首次连接时从对应堡垒机自动拉取 `runapp.jar` 解压 `tunnel.exe` / `app.exe` / `putty-orig.exe`，并硬链接自身作为零依赖桥接程序。可在「设置 → 维护」中一键打开或清理缓存。
+- **配置文件**：`%APPDATA%\MoonGate\moongate.json`（权限 `0600`），仅存储于本机，包含堡垒机环境、本地工具路径、外观、隐私与连接偏好（首次启动时自动无缝迁移旧版 `%APPDATA%\BastionHub\bastionhub.json`）。
+- **运行时缓存**：`%LOCALAPPDATA%\MoonGate\runtime\<host>\`，首次连接时从对应堡垒机自动拉取 `runapp.jar` 解压 `tunnel.exe` / `app.exe` / `putty-orig.exe`，并硬链接自身作为零依赖桥接程序。可在「设置 → 维护」中一键打开或清理缓存。
 - **日志脱敏**：桥接日志 `bridge.log` 中的所有命令行密码、URI 密码与数据库密码字段均自动替换为 `******`。
 - **配置导出**：通过「设置 → 维护 → 导出配置」生成的 JSON **仅包含本地工具路径与界面/连接偏好，绝不导出堡垒机账号或密码**。
 
@@ -157,7 +157,7 @@ go tool mygo build
 ## 技术栈与架构
 
 ```text
-bastion-ui/
+MoonGate/
 ├── main.go                       # 纯 Go 入口、单实例锁、系统托盘、自托管桥接快速路径
 ├── mygo.json                     # 纯 JSON MyGo 打包清单（webview: false）
 ├── resources/icon.png            # 512×512 应用图标

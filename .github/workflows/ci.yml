@@ -38,13 +38,13 @@ jobs:
       - name: Build portable exe & installer
         env:
           GOFLAGS: "-tags=mygo_nowebview"
-          MYGO_LDFLAGS: "-X bastion-ui/internal/bastion.DefaultUpdateRepo=${{ github.repository }}"
+          MYGO_LDFLAGS: "-X moongate/internal/bastion.DefaultUpdateRepo=${{ github.repository }}"
         run: go tool mygo build -platform windows/amd64
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: BastionHub-windows-amd64
+          name: MoonGate-windows-amd64
           retention-days: 7
           path: |
-            build/windows-amd64/BastionHub.exe
+            build/windows-amd64/MoonGate.exe
             build/windows-amd64/*-setup-*.exe

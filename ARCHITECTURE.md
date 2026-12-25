@@ -1,19 +1,19 @@
-# BastionHub Architecture & Agent Guide
+# MoonGate（运维客户端）Architecture & Agent Guide
 
 > Technical reference for maintainers and coding agents. User-facing UI stays minimal and free of explanatory copy; all protocol constraints, design invariants, and module responsibilities live here and in source comments.
 
 ## 1. Overview
 
-**BastionHub** is a pure-Go Windows desktop client for **Venustech USM V6.0 (天玥运维安全网关 V6.0)** built with:
+**MoonGate** (UI display name: **运维客户端**) is a pure-Go Windows desktop client for **Venustech USM V6.0 (天玥运维安全网关 V6.0)** built with:
 - **Shell & Native UI**: [MyGo](https://mygo.run) (`github.com/egoist/mygo v1.0.0-beta.15`, `mygo/ui` + `mygo/style`, Direct3D 11 GPU rendering, zero WebView2 / zero Node.js / zero JS frontend)
-- **Backend & Tunnel Bridge**: Go (`bastion-ui/internal/bastion`)
-- **Native UI Layer**: Go (`bastion-ui/internal/nativeui`)
+- **Backend & Tunnel Bridge**: Go (`moongate/internal/bastion`)
+- **Native UI Layer**: Go (`moongate/internal/nativeui`)
 
 ## 2. Hard Invariants (Do Not Break)
 
 1. **Pure-Local Tool Configuration (Never Sync to Cloud)**
    - Never call `Site&a=updateLocalTool` or rely on server-side `toolpath`.
-   - Tool executable paths (`localToolPaths`) and per-protocol defaults (`preferredToolKeys`) are stored strictly in `%APPDATA%\BastionHub\bastionhub.json` and shared across all bastion profiles/accounts.
+   - Tool executable paths (`localToolPaths`) and per-protocol defaults (`preferredToolKeys`) are stored strictly in `%APPDATA%\MoonGate\moongate.json` (auto-migrated from legacy `%APPDATA%\BastionHub\bastionhub.json`) and shared across all bastion profiles/accounts.
    - Rationale: multiple operators often share a single bastion account across machines with different install paths.
 
 2. **Venustech V6 HTTP Requirements** (`internal/bastion/client.go`)
@@ -28,25 +28,25 @@
      - `raw[16:]`: AES-128-CBC ciphertext (zero-byte padded, zero IV), key = `raw[0:16] XOR hex("B00DDF9D93E199EFEAE967805E0A5228")`
    - Decrypted plaintext is UTF-8 JSON (`{"guid": ..., "worktool": {"toolname": ..., "toolpath": ..., "toolverify": 0, ...}}`), with legacy XML fallback in `tunnelxml.go`.
    - `Launcher.LaunchLocalTool` rewrites `worktool.toolname`, `worktool.toolpath`, and `worktool.toolverify = 0`, then re-encrypts before launching `tunnel.exe -f <tmpfile>`.
-   - **Single-instance IPC (`Local\CYBER_IPC_INFO`)**: `tunnel.exe` forwards `-f <tmp>` to any already-running `tunnel.exe` and always resolves `PUTTY` relative to the running `tunnel.exe` directory. `stopForeignTunnelInstances` terminates stale `tunnel.exe` instances outside `%LOCALAPPDATA%\BastionHub\runtime\<host>\` before spawning.
-   - **Self-hosted Bridge (`bridge.go`)**: `BastionHub.exe` is hardlinked/copied into `runtime\<host>\` as `putty.exe` (original PuTTY saved as `putty-orig.exe`) and `bastion-bridge.exe`. At the very top of `main()`, `MaybeRunBridge(os.Args, "")` intercepts bridge invocations, reads `runtime\<host>\bridge_jobs.json`, logs sanitized launch info to `runtime\<host>\bridge.log`, and dispatches:
+   - **Single-instance IPC (`Local\CYBER_IPC_INFO`)**: `tunnel.exe` forwards `-f <tmp>` to any already-running `tunnel.exe` and always resolves `PUTTY` relative to the running `tunnel.exe` directory. `stopForeignTunnelInstances` terminates stale `tunnel.exe` instances outside `%LOCALAPPDATA%\MoonGate\runtime\<host>\` before spawning.
+   - **Self-hosted Bridge (`bridge.go`)**: `MoonGate.exe` is hardlinked/copied into `runtime\<host>\` as `putty.exe` (original PuTTY saved as `putty-orig.exe`) and `moongate-bridge.exe`. At the very top of `main()`, `MaybeRunBridge(os.Args, "")` intercepts bridge invocations, reads `runtime\<host>\bridge_jobs.json`, logs sanitized launch info to `runtime\<host>\bridge.log`, and dispatches:
      - **Netcatty**: `-title <name> -ssh/-telnet -pw ****** <user>@127.0.0.1 -P <port>` (or `ssh://` / `telnet://` URI)
      - **DBX**: `dbx://connection/new?v=1&type=<dbType>&name=<name>&host=127.0.0.1&port=<port>&user=<user>&password=******&one_time=true[&database=<db>]`
      - **Built-in PuTTY**: forwards untouched args to `putty-orig.exe`
 
 4. **Server Carrier `toolid` Selection** (`internal/nativeui/app.go:pickServerCarrierToolID`)
-   - Venustech rejects unconfigured cloud DB `toolid`s in `getParameter`. BastionHub picks `toolid=1` (PuTTY) for SSH/Telnet/Rlogin, `toolid=5` (mstsc) for RDP/VNC, and any cloud-configured tool (e.g., `20` MySQL CLI / `25` Navicat) as a carrier for DBs, then rewrites `toolname`/`toolpath` locally.
+   - Venustech rejects unconfigured cloud DB `toolid`s in `getParameter`. MoonGate picks `toolid=1` (PuTTY) for SSH/Telnet/Rlogin, `toolid=5` (mstsc) for RDP/VNC, and any cloud-configured tool (e.g., `20` MySQL CLI / `25` Navicat) as a carrier for DBs, then rewrites `toolname`/`toolpath` locally.
 
 ## 3. Repository Layout (Pure Go)
 
 - `main.go` — Pure-Go MyGo entry point (`ui.View(app.View)`) + `MaybeRunBridge` fast-path.
 - `mygo.json` — Pure-JSON MyGo build/packaging manifest (`webview: false`, no Node.js required).
-- `resources/icon.png` — 512x512 transparent BastionHub app icon embedded into the Windows executable and installer.
+- `resources/icon.png` — 512x512 transparent MoonGate app icon embedded into the Windows executable and installer.
 
 ### Backend (`internal/bastion/`)
 - `types.go` — Domain models for profiles, sessions, assets, services, and connect requests.
 - `client.go` — Venustech V6 HTTP API client, auth, heartbeat, asset/group/history/service endpoints.
-- `store.go` — Local JSON persistence (`%APPDATA%\BastionHub\bastionhub.json`) including settings, privacy config, and password-free import/export.
+- `store.go` — Local JSON persistence (`%APPDATA%\MoonGate\moongate.json`) including settings, privacy config, legacy BastionHub auto-migration, and password-free import/export.
 - `fonts_windows.go` / `fonts_other.go` — Installed UI and monospace font family enumeration.
 - `localtools.go` — Local tool catalog & Windows Registry/path auto-detection.
 - `icon_windows.go` — Native Win32 64x64 RGBA `.exe` icon extraction (`PrivateExtractIconsW` / `SHGetFileInfoW`).
@@ -74,4 +74,4 @@
 
 - Unit & UI tests: `go test ./...`
 - Native package build (zero WebView2): `GOFLAGS=-tags=mygo_nowebview go tool mygo build`
-- Direct Go binary compile: `go build -tags mygo_nowebview -o BastionHub.exe .`
+- Direct Go binary compile: `go build -tags mygo_nowebview -o MoonGate.exe .`

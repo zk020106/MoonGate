@@ -5,8 +5,8 @@ import (
 	"log"
 	"os"
 
-	"bastion-ui/internal/bastion"
-	"bastion-ui/internal/nativeui"
+	"moongate/internal/bastion"
+	"moongate/internal/nativeui"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -15,7 +15,7 @@ import (
 var appIconPNG []byte
 
 func main() {
-	// Fast-path: if invoked by tunnel.exe as putty.exe / bastion-bridge.exe, handle Netcatty/Motty/DBX/PuTTY bridge
+	// Fast-path: if invoked by tunnel.exe as putty.exe / moongate-bridge.exe, handle Netcatty/Motty/DBX/PuTTY bridge
 	// immediately without initializing any GUI subsystem or touching the single-instance lock.
 	if bastion.MaybeRunBridge(os.Args, "") {
 		return
@@ -52,7 +52,7 @@ func main() {
 	mygo.App.WhenReady(func() {
 		startHidden := app.ShouldStartHidden(mygo.App.WasOpenedAtLogin())
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "BastionHub",
+			Title:           "运维客户端",
 			Width:           1180,
 			Height:          760,
 			MinWidth:        880,
