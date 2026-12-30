@@ -7,10 +7,13 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -198,6 +201,23 @@ func (m *SSHBridgeManager) verifyLocalPassword(pass []byte) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare(pass, []byte(expected)) == 1
+}
+
+func (m *SSHBridgeManager) verifyBridgeClientKey(key ssh.PublicKey) bool {
+	if key == nil {
+		return false
+	}
+	m.mu.RLock()
+	seed := m.cfg.HostKeySeed
+	m.mu.RUnlock()
+	if strings.TrimSpace(seed) == "" {
+		return false
+	}
+	_, expectedPub, err := deriveBridgeClientKeyPair(seed)
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare(key.Marshal(), expectedPub.Marshal()) == 1
 }
 
 // DialBastionUpstream requests a fresh Venustech tunnel.exe session via MoonGate's putty.exe shim
@@ -413,6 +433,44 @@ func deriveHostSigner(seed, mappingID string) (ssh.Signer, error) {
 	sum := sha256.Sum256([]byte("moongate-ssh-bridge-v1:" + seed + ":" + mappingID))
 	priv := ed25519.NewKeyFromSeed(sum[:])
 	return ssh.NewSignerFromKey(priv)
+}
+
+func deriveBridgeClientKeyPair(seed string) (ed25519.PrivateKey, ssh.PublicKey, error) {
+	sum := sha256.Sum256([]byte("moongate-ssh-bridge-client-v1:" + seed))
+	priv := ed25519.NewKeyFromSeed(sum[:])
+	pub, err := ssh.NewPublicKey(priv.Public())
+	if err != nil {
+		return nil, nil, err
+	}
+	return priv, pub, nil
+}
+
+// EnsureSSHBridgeClientKeyFile writes the deterministic OpenSSH Ed25519 private key for passwordless
+// SSH Config imports (Netcatty / Motty / VS Code / OpenSSH) to <userDataDir>/ssh_bridge_id_ed25519.
+func EnsureSSHBridgeClientKeyFile(userDataDir, seed string) (string, error) {
+	if strings.TrimSpace(userDataDir) == "" || strings.TrimSpace(seed) == "" {
+		return "", errors.New("missing userDataDir or hostKeySeed")
+	}
+	priv, _, err := deriveBridgeClientKeyPair(seed)
+	if err != nil {
+		return "", err
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "moongate-ssh-bridge")
+	if err != nil {
+		return "", err
+	}
+	pemBytes := pem.EncodeToMemory(block)
+	if err := os.MkdirAll(userDataDir, 0o755); err != nil {
+		return "", err
+	}
+	keyPath := filepath.Join(userDataDir, "ssh_bridge_id_ed25519")
+	if existing, rerr := os.ReadFile(keyPath); rerr == nil && subtle.ConstantTimeCompare(existing, pemBytes) == 1 {
+		return keyPath, nil
+	}
+	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
+		return "", err
+	}
+	return keyPath, nil
 }
 
 // ---- Per-mapping listener & upstream multiplexer ----
@@ -818,6 +876,12 @@ func (r *bridgeRunner) handleConn(rawConn net.Conn) {
 			}
 			return nil, errors.New("invalid local bridge password")
 		},
+		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if r.mgr.verifyBridgeClientKey(key) {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, errors.New("unauthorized ssh bridge public key")
+		},
 	}
 	if r.signer == nil {
 		return
@@ -1127,11 +1191,14 @@ func pipeBidirectional(a, b ssh.Channel) {
 
 // ---- SSH Config Export ----
 
-var reAliasUnsafe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+// Only replace whitespace, control characters, quotes, comments, and OpenSSH glob wildcards.
+// Preserve UTF-8 / CJK characters and original casing so Netcatty / Motty / VS Code display readable host names.
+var reAliasUnsafe = regexp.MustCompile(`[\s*?#"'\x00-\x1f\x7f=!]+`)
 
 // GenerateSSHConfig renders a standard ~/.ssh/config block for all enabled mappings
 // that can be pasted directly into OpenSSH, VS Code Remote-SSH, Netcatty, or Motty.
-func GenerateSSHConfig(cfg SSHBridgeConfig) string {
+// When identityFile is provided, IdentityFile + IdentitiesOnly are included for zero-password login.
+func GenerateSSHConfig(cfg SSHBridgeConfig, identityFile string) string {
 	enabled := make([]SSHBridgeMapping, 0, len(cfg.Mappings))
 	for _, m := range cfg.Mappings {
 		if m.Enabled {
@@ -1149,12 +1216,17 @@ func GenerateSSHConfig(cfg SSHBridgeConfig) string {
 		return sb.String()
 	}
 
+	idPath := strings.TrimSpace(filepath.ToSlash(identityFile))
 	usedAlias := make(map[string]int, len(enabled))
 	for _, m := range enabled {
 		alias := buildSSHHostAlias(m)
 		if cnt := usedAlias[alias]; cnt > 0 {
 			usedAlias[alias] = cnt + 1
-			alias = fmt.Sprintf("%s-%d", alias, m.LocalPort)
+			if ip := strings.TrimSpace(m.ServerIP); ip != "" {
+				alias = fmt.Sprintf("%s-%s", alias, ip)
+			} else {
+				alias = fmt.Sprintf("%s-%d", alias, m.LocalPort)
+			}
 		} else {
 			usedAlias[alias] = 1
 		}
@@ -1174,6 +1246,10 @@ func GenerateSSHConfig(cfg SSHBridgeConfig) string {
 		sb.WriteString("    HostName 127.0.0.1\n")
 		sb.WriteString(fmt.Sprintf("    Port %d\n", m.LocalPort))
 		sb.WriteString(fmt.Sprintf("    User %s\n", user))
+		if idPath != "" {
+			sb.WriteString(fmt.Sprintf("    IdentityFile \"%s\"\n", idPath))
+			sb.WriteString("    IdentitiesOnly yes\n")
+		}
 		sb.WriteString("    ServerAliveInterval 30\n")
 	}
 	return sb.String()
@@ -1181,12 +1257,12 @@ func GenerateSSHConfig(cfg SSHBridgeConfig) string {
 
 func buildSSHHostAlias(m SSHBridgeMapping) string {
 	raw := strings.TrimSpace(m.ServerName)
-	cleaned := strings.Trim(reAliasUnsafe.ReplaceAllString(raw, "-"), "-.")
+	cleaned := strings.Trim(reAliasUnsafe.ReplaceAllString(raw, "-"), "-")
 	if cleaned == "" {
-		cleaned = strings.Trim(reAliasUnsafe.ReplaceAllString(m.ServerIP, "-"), "-.")
+		cleaned = strings.Trim(reAliasUnsafe.ReplaceAllString(strings.TrimSpace(m.ServerIP), "-"), "-")
 	}
 	if cleaned == "" {
 		return fmt.Sprintf("moongate-%d", m.LocalPort)
 	}
-	return strings.ToLower(cleaned)
+	return cleaned
 }

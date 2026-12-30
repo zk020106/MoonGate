@@ -2,6 +2,12 @@
 
 All notable changes to **MoonGate（运维客户端）** (formerly BastionHub) will be documented in this file.
 
+## [0.4.1] - 2026-12-30
+
+### Fixed
+- **SSH Config Host Aliases**: Preserve UTF-8 / Chinese server names and original casing in exported `~/.ssh/config` `Host` aliases (only sanitizing whitespace and OpenSSH wildcard/control characters), with `-<ServerIP>` disambiguation on duplicates.
+- **Passwordless SSH Config Import**: Automatically generate a dedicated local Ed25519 key (`%APPDATA%\MoonGate\ssh_bridge_id_ed25519`), accept it via `PublicKeyCallback` alongside the global local fixed password, and include `IdentityFile` + `IdentitiesOnly yes` in copied/exported SSH Config so Netcatty, Motty, VS Code Remote-SSH, and OpenSSH connect immediately without password prompts.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

@@ -381,7 +381,9 @@ func (a *App) InitDesktopIntegrations() {
 	st := a.settings.Peek()
 	a.syncGlobalShortcut(st.GlobalShortcutEnabled, st.GlobalShortcutKey, false)
 	if a.bridgeMgr != nil {
-		a.bridgeMgr.Sync(a.bridgeCfg.Peek())
+		cfg := a.bridgeCfg.Peek()
+		_, _ = bastion.EnsureSSHBridgeClientKeyFile(a.store.UserDataDir(), cfg.HostKeySeed)
+		a.bridgeMgr.Sync(cfg)
 	}
 	mygo.Updater.SetPrereleases(st.IncludePrereleases)
 	mygo.Updater.ConfirmStart()
@@ -675,7 +677,7 @@ func (a *App) appVersion() string {
 			return v
 		}
 	}
-	return "0.4.0"
+	return "0.4.1"
 }
 
 func (a *App) togglePrivacyMode() {
@@ -3411,8 +3413,10 @@ func (a *App) saveBridgeBasePort() {
 }
 
 func (a *App) copyBridgeSSHConfig() {
-	txt := bastion.GenerateSSHConfig(a.bridgeCfg.Peek())
-	a.copyText(txt, "SSH Config 配置片段")
+	cfg := a.bridgeCfg.Peek()
+	keyPath, _ := bastion.EnsureSSHBridgeClientKeyFile(a.store.UserDataDir(), cfg.HostKeySeed)
+	txt := bastion.GenerateSSHConfig(cfg, keyPath)
+	a.copyText(txt, "SSH Config 配置片段（已含免密私钥）")
 }
 
 func (a *App) exportBridgeSSHConfig() {
@@ -3420,7 +3424,9 @@ func (a *App) exportBridgeSSHConfig() {
 	w := a.win
 	a.mu.RUnlock()
 
-	txt := bastion.GenerateSSHConfig(a.bridgeCfg.Peek())
+	cfg := a.bridgeCfg.Peek()
+	keyPath, _ := bastion.EnsureSSHBridgeClientKeyFile(a.store.UserDataDir(), cfg.HostKeySeed)
+	txt := bastion.GenerateSSHConfig(cfg, keyPath)
 	go func() {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:      w,
@@ -3437,6 +3443,6 @@ func (a *App) exportBridgeSSHConfig() {
 			a.post(func() { a.toast("error", "导出失败: "+err.Error()) })
 			return
 		}
-		a.post(func() { a.toast("success", "已导出 SSH Config") })
+		a.post(func() { a.toast("success", "已导出免密 SSH Config") })
 	}()
 }

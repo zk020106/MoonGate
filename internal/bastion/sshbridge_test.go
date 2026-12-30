@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -94,16 +95,28 @@ func TestSSHBridgeStorePersistenceAndPortConflict(t *testing.T) {
 func TestGenerateSSHConfig(t *testing.T) {
 	cfg := SSHBridgeConfig{
 		Mappings: []SSHBridgeMapping{
-			{ID: "1", ServerName: "k8s-master-01", ServerIP: "172.21.17.127", ProfileName: "Prod", AccountName: "root", LocalUser: "root", LocalPort: 22001, Enabled: true},
-			{ID: "2", ServerName: "数据库集群1", ServerIP: "172.21.17.130", ProfileName: "Prod", AccountName: "ops", LocalUser: "ops", LocalPort: 22002, Enabled: true},
-			{ID: "3", ServerName: "disabled-host", ServerIP: "172.21.17.199", AccountName: "root", LocalPort: 22003, Enabled: false},
+			{ID: "1", ServerName: "k8s集群1", ServerIP: "172.21.17.127", ProfileName: "Prod", AccountName: "root", LocalUser: "root", LocalPort: 22001, Enabled: true},
+			{ID: "2", ServerName: "应用服务器集群1", ServerIP: "172.21.17.125", ProfileName: "Prod", AccountName: "ops", LocalUser: "ops", LocalPort: 22002, Enabled: true},
+			{ID: "3", ServerName: "数据库 MySQL*1", ServerIP: "172.21.17.130", ProfileName: "Prod", AccountName: "root", LocalUser: "root", LocalPort: 22003, Enabled: true},
+			{ID: "4", ServerName: "disabled-host", ServerIP: "172.21.17.199", AccountName: "root", LocalPort: 22004, Enabled: false},
 		},
 	}
-	out := GenerateSSHConfig(cfg)
-	if !strings.Contains(out, "Host k8s-master-01") || !strings.Contains(out, "Port 22001") || !strings.Contains(out, "Port 22002") {
-		t.Fatalf("unexpected ssh config:\n%s", out)
+	out := GenerateSSHConfig(cfg, `C:\Users\alice\AppData\Roaming\MoonGate\ssh_bridge_id_ed25519`)
+	for _, want := range []string{
+		"Host k8s集群1\n",
+		"Host 应用服务器集群1\n",
+		"Host 数据库-MySQL-1\n",
+		`IdentityFile "C:/Users/alice/AppData/Roaming/MoonGate/ssh_bridge_id_ed25519"`,
+		"IdentitiesOnly yes\n",
+		"Port 22001",
+		"Port 22002",
+		"Port 22003",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in ssh config:\n%s", want, out)
+		}
 	}
-	if strings.Contains(out, "disabled-host") || strings.Contains(out, "22003") {
+	if strings.Contains(out, "disabled-host") || strings.Contains(out, "22004") {
 		t.Fatalf("disabled mapping must not appear in ssh config:\n%s", out)
 	}
 }
@@ -350,6 +363,42 @@ func TestSSHBridgeEndToEndExecSFTPPortForwardAndMultiplex(t *testing.T) {
 		Timeout:         3 * time.Second,
 	}); err == nil {
 		t.Fatalf("expected wrong local password to fail")
+	}
+
+	// 1b. Auto-generated bridge client Ed25519 key must authenticate passwordlessly, while random key is rejected.
+	keyDir := t.TempDir()
+	keyPath, err := EnsureSSHBridgeClientKeyFile(keyDir, cfg.HostKeySeed)
+	if err != nil {
+		t.Fatalf("EnsureSSHBridgeClientKeyFile: %v", err)
+	}
+	keyPEM, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatalf("read key file: %v", err)
+	}
+	bridgeSigner, err := ssh.ParsePrivateKey(keyPEM)
+	if err != nil {
+		t.Fatalf("ParsePrivateKey: %v", err)
+	}
+	cKey, err := ssh.Dial("tcp", bridgeAddr, &ssh.ClientConfig{
+		User:            "root",
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(bridgeSigner)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("passwordless bridge key auth failed: %v", err)
+	}
+	_ = cKey.Close()
+
+	_, randPriv, _ := ed25519.GenerateKey(rand.Reader)
+	randSigner, _ := ssh.NewSignerFromKey(randPriv)
+	if _, err := ssh.Dial("tcp", bridgeAddr, &ssh.ClientConfig{
+		User:            "root",
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(randSigner)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         3 * time.Second,
+	}); err == nil {
+		t.Fatalf("expected unauthorized random Ed25519 key to be rejected")
 	}
 
 	// 2. Correct local fixed password connects & executes command (stdout + stderr).
