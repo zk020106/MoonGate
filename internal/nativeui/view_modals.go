@@ -482,4 +482,124 @@ func (a *App) renderModalsOverlay() {
 			})
 		})
 	})
+
+	// 7. Add / Edit Static-Port SSH Bridge Mapping Modal
+	ui.DialogFor(a.bridgeModal, func(m *bridgeModalDraft, panel ui.Element) {
+		title := "配置 SSH 固定端口桥接"
+		if m.Mode == "edit" {
+			title = "编辑 SSH 桥接映射"
+		}
+		panel.Label(title).Style(stModalPanel, s.Width(430), s.Padding(0), s.Overflow(s.Clip))
+
+		ui.Row().Style(stModalHead).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
+				renderIcon(icPlug, 15, colSSH)
+				ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Bold), s.NoWrap(true))
+			})
+			ui.ButtonBase().Label("关闭").Style(stGhostIconBtn).OnClick(func() {
+				a.bridgeModal.Set(nil)
+			}).Children(func() {
+				renderIcon(icX, 14, s.Color{})
+			})
+		})
+
+		ui.Column().Style(stModalBody).Children(func() {
+			// Target asset summary chip
+			ui.Row().Style(
+				s.Width(s.Fill), s.Padding(9, 11), s.Gap(8), s.Align(s.Center),
+				s.Radius(8), s.Background(colSurfaceSub), s.BorderWidth(1), s.BorderColor(colBorder),
+			).Children(func() {
+				renderIcon(icTerminal, 15, colSSH)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					hTxt := ui.Text(m.ServerName).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true))
+					a.bindPrivacyMask(hTxt, a.hideHostName)
+					ipTxt := ui.Text(m.ServerIP).Style(s.Font(a.monoFont), s.FontSize(11.5), s.TextColor(colTextMuted), s.SingleLine(true))
+					a.bindPrivacyMask(ipTxt, a.hideAddress)
+				})
+				if m.ProfileName != "" {
+					ui.Box().Style(stGroupChip).Children(func() {
+						pTxt := ui.Text(m.ProfileName).Style(s.SingleLine(true))
+						a.bindPrivacyMask(pTxt, a.hideGroup)
+					})
+				}
+			})
+
+			// Bound bastion account picker
+			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+				ui.Text("绑定从账号").Style(stFieldLabel)
+				ui.Dynamic(func() {
+					if m.Loading.Get() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Height(32)).Children(func() {
+							ui.Spinner()
+							ui.Text("加载从账号...").Style(s.FontSize(12), s.TextColor(colTextMuted))
+						})
+						return
+					}
+					accs := m.Accounts.Get()
+					if len(accs) == 0 {
+						ui.Text("无可用托管从账号").Style(s.FontSize(12.5), s.TextColor(colDanger))
+						return
+					}
+					accIDs := make([]string, 0, len(accs))
+					accNames := make(map[string]string, len(accs))
+					for _, acc := range accs {
+						accIDs = append(accIDs, acc.ID)
+						accNames[acc.ID] = acc.Name
+					}
+					a.renderPrivacySelect(
+						m.AccountID,
+						func() []string { return accIDs },
+						func(id string) string {
+							if name, ok := accNames[id]; ok {
+								return name
+							}
+							return id
+						},
+						a.hideUsername,
+						"绑定从账号",
+						s.Of(s.Width(s.Fill), s.Height(32), s.Padding(0, 10)),
+						s.Of(s.FontSize(12.5)),
+						"",
+					)
+				})
+			})
+
+			// Local port & display username
+			ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(10)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+					ui.Text("本地固定端口 (127.0.0.1)").Style(stFieldLabel)
+					ui.TextInput(m.LocalPort).
+						Placeholder("22001").
+						OnSubmit(a.saveBridgeModal).
+						Label("本地端口").
+						Style(s.Width(s.Fill), s.Font(a.monoFont))
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+					ui.Text("客户端用户名（展示/导出）").Style(stFieldLabel)
+					ui.TextInput(m.LocalUser).
+						Placeholder("root").
+						OnSubmit(a.saveBridgeModal).
+						Label("客户端用户名").
+						Style(s.Width(s.Fill), s.Font(a.monoFont))
+				})
+			})
+
+			ui.Checkbox(m.Enabled, "保存后立即监听该端口")
+		})
+
+		ui.Row().Style(stModalFoot).Children(func() {
+			ui.ButtonBase().Style(stSecondaryBtn).OnClick(func() {
+				a.bridgeModal.Set(nil)
+			}).Children(func() {
+				ui.Text("取消")
+			})
+			ui.ButtonBase().
+				Disabled(func() bool { return m.Saving.Get() || m.Loading.Get() }).
+				Style(stPrimaryBtn).
+				OnClick(a.saveBridgeModal).
+				Children(func() {
+					ui.Text("保存映射")
+				})
+		})
+	})
 }

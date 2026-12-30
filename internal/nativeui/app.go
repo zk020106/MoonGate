@@ -16,12 +16,14 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/crypto/ssh"
 )
 
 type pageKey string
 
 const (
 	pageAssets   pageKey = "assets"
+	pageBridge   pageKey = "bridge"
 	pageTools    pageKey = "tools"
 	pageProfiles pageKey = "profiles"
 	pageSettings pageKey = "settings"
@@ -56,13 +58,34 @@ type cgModalDraft struct {
 	Name *ui.Signal[string]
 }
 
+type bridgeModalDraft struct {
+	Mode        string // "add" | "edit"
+	ID          string
+	ProfileID   string
+	ProfileName string
+	ResourceID  int
+	ServerName  string
+	ServerIP    string
+	ServiceID   int
+	ServiceType int
+	Loading     *ui.Signal[bool]
+	Accounts    *ui.Signal[[]bastion.ServiceAccount]
+	AccountID   *ui.Signal[string]
+	AccountName string
+	LocalPort   *ui.Signal[string]
+	LocalUser   *ui.Signal[string]
+	Enabled     *ui.Signal[bool]
+	Saving      *ui.Signal[bool]
+}
+
 // App owns the bastion backend services and all reactive UI signals for the native MyGo window.
 type App struct {
-	mu       sync.RWMutex
-	store    *bastion.Store
-	launcher *bastion.Launcher
-	client   *bastion.Client
-	stopHB   chan struct{}
+	mu        sync.RWMutex
+	store     *bastion.Store
+	launcher  *bastion.Launcher
+	client    *bastion.Client
+	bridgeMgr *bastion.SSHBridgeManager
+	stopHB    chan struct{}
 
 	win              *mygo.Window
 	ctx              *ui.Context
@@ -159,6 +182,15 @@ type App struct {
 	batchRunning  *ui.Signal[bool]
 	batchProgress *ui.Signal[string]
 	batchCancel   context.CancelFunc
+
+	// Static-port SSH Bridge
+	bridgeCfg           *ui.Signal[bastion.SSHBridgeConfig]
+	bridgeStatuses      *ui.Signal[map[string]bastion.SSHBridgeStatus]
+	bridgeShowPass      *ui.Signal[bool]
+	bridgePassDraft     *ui.Signal[string]
+	bridgeBasePortDraft *ui.Signal[string]
+	bridgeSearch        *ui.Signal[string]
+	bridgeModal         *ui.Signal[*bridgeModalDraft]
 }
 
 type deleteConfirmState struct {
@@ -187,6 +219,7 @@ func NewApp(userDataDir, cacheDir string) *App {
 
 	initSettings := st.Settings()
 	initPrivacy := st.PrivacyConfig()
+	initBridge := st.SSHBridgeConfig()
 	_, _, initSidebarBg, _ := buildThemes(initSettings)
 
 	a := &App{
@@ -267,7 +300,23 @@ func NewApp(userDataDir, cacheDir string) *App {
 		batchToolKey:  ui.NewSignal(""),
 		batchRunning:  ui.NewSignal(false),
 		batchProgress: ui.NewSignal(""),
+
+		bridgeCfg:           ui.NewSignalFunc(initBridge, nil),
+		bridgeStatuses:      ui.NewSignalFunc(map[string]bastion.SSHBridgeStatus{}, nil),
+		bridgeShowPass:      ui.NewSignal(false),
+		bridgePassDraft:     ui.NewSignal(initBridge.Password),
+		bridgeBasePortDraft: ui.NewSignal(strconv.Itoa(initBridge.BasePort)),
+		bridgeSearch:        ui.NewSignal(""),
+		bridgeModal:         ui.NewSignal[*bridgeModalDraft](nil),
 	}
+
+	a.bridgeMgr = bastion.NewSSHBridgeManager(a.dialBridgeUpstream, a.onBridgeStatusChanged)
+	a.bridgeMgr.SetAuthErrorHandler(func(profileID, reason string) {
+		a.ShowMainWindow()
+		a.post(func() {
+			a.toast("error", reason)
+		})
+	})
 
 	a.displayedAssets = ui.NewMemoFunc(a.computeDisplayedAssets, nil)
 	a.cmdEntries = ui.NewMemoFunc(a.computeCommandEntries, nil)
@@ -331,6 +380,9 @@ func (a *App) InitDesktopIntegrations() {
 	a.syncTray()
 	st := a.settings.Peek()
 	a.syncGlobalShortcut(st.GlobalShortcutEnabled, st.GlobalShortcutKey, false)
+	if a.bridgeMgr != nil {
+		a.bridgeMgr.Sync(a.bridgeCfg.Peek())
+	}
 	mygo.Updater.SetPrereleases(st.IncludePrereleases)
 	mygo.Updater.ConfirmStart()
 	if rb := strings.TrimSpace(mygo.Updater.RolledBack()); rb != "" {
@@ -358,6 +410,9 @@ func (a *App) CleanupDesktopIntegrations() {
 	}
 	if tr != nil {
 		tr.Destroy()
+	}
+	if a.bridgeMgr != nil {
+		a.bridgeMgr.StopAll()
 	}
 }
 
@@ -620,7 +675,7 @@ func (a *App) appVersion() string {
 			return v
 		}
 	}
-	return "0.3.1"
+	return "0.4.0"
 }
 
 func (a *App) togglePrivacyMode() {
@@ -794,6 +849,8 @@ func (a *App) View() {
 		ui.Box().Style(stMainCol).Children(func() {
 			ui.DynamicOn(a.page.Get, func(p pageKey) {
 				switch p {
+				case pageBridge:
+					a.renderBridgePage()
 				case pageTools:
 					a.renderToolsPage()
 				case pageProfiles:
@@ -2973,5 +3030,413 @@ func (a *App) startBatchConnect() {
 			}
 			a.toast(kind, strings.Join(parts, "，"))
 		})
+	}()
+}
+
+// ---- Static-Port SSH Bridge ----
+
+func (a *App) onBridgeStatusChanged() {
+	if a.bridgeMgr == nil {
+		return
+	}
+	snap := a.bridgeMgr.Statuses()
+	a.post(func() {
+		a.bridgeStatuses.Set(snap)
+	})
+}
+
+func (a *App) syncBridgeManager(cfg bastion.SSHBridgeConfig) {
+	a.bridgeCfg.Set(cfg)
+	a.bridgePassDraft.Set(cfg.Password)
+	a.bridgeBasePortDraft.Set(strconv.Itoa(cfg.BasePort))
+	a.mu.RLock()
+	hasWin := a.win != nil
+	a.mu.RUnlock()
+	if hasWin && a.bridgeMgr != nil {
+		a.bridgeMgr.Sync(cfg)
+	}
+}
+
+func (a *App) dialBridgeUpstream(ctx context.Context, mp bastion.SSHBridgeMapping) (*ssh.Client, error) {
+	a.mu.RLock()
+	curClient := a.client
+	a.mu.RUnlock()
+
+	st := a.status.Peek()
+	var client *bastion.Client
+	if curClient != nil && st.Connected && (mp.ProfileID == "" || st.ProfileID == mp.ProfileID) {
+		client = curClient
+	} else {
+		// Try silent login for the target profile if saved password exists and no CAPTCHA is needed.
+		var targetProf *bastion.Profile
+		for _, p := range a.store.ListProfiles() {
+			if p.ID == mp.ProfileID {
+				cp := p
+				targetProf = &cp
+				break
+			}
+		}
+		if targetProf == nil {
+			return nil, fmt.Errorf("未找到堡垒机环境「%s」，请先在 MoonGate 中连接", mp.ProfileName)
+		}
+		if strings.TrimSpace(targetProf.Password) == "" {
+			return nil, fmt.Errorf("堡垒机「%s」未登录且未保存密码，请在 MoonGate 中先登录", targetProf.Name)
+		}
+		tmpClient, err := bastion.NewClient(targetProf.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		needCaptcha, needExtAuth, err := tmpClient.Login(targetProf.Username, targetProf.Password, "")
+		if err != nil {
+			if needCaptcha || needExtAuth {
+				return nil, fmt.Errorf("堡垒机「%s」需要验证码登录，请在 MoonGate 中完成登录", targetProf.Name)
+			}
+			return nil, fmt.Errorf("堡垒机「%s」未登录: %w", targetProf.Name, err)
+		}
+		if needCaptcha || needExtAuth {
+			return nil, fmt.Errorf("堡垒机「%s」需要验证码登录，请在 MoonGate 中完成登录", targetProf.Name)
+		}
+		client = tmpClient
+	}
+
+	return a.bridgeMgr.DialBastionUpstream(ctx, client, a.launcher, mp)
+}
+
+func firstSSHService(r bastion.ResourceItem) *bastion.ServiceBrief {
+	for i := range r.Services {
+		if r.Services[i].ServiceType == 16 {
+			sv := r.Services[i]
+			return &sv
+		}
+	}
+	return nil
+}
+
+func (a *App) mappingForResource(resID int) *bastion.SSHBridgeMapping {
+	cfg := a.bridgeCfg.Get()
+	profID := a.status.Get().ProfileID
+	for i := range cfg.Mappings {
+		m := cfg.Mappings[i]
+		if m.ResourceID == resID && (profID == "" || m.ProfileID == profID) {
+			return &m
+		}
+	}
+	return nil
+}
+
+func (a *App) mappingForServiceAccount(resID, serviceID int, accountID string) *bastion.SSHBridgeMapping {
+	cfg := a.bridgeCfg.Get()
+	profID := a.status.Get().ProfileID
+	for i := range cfg.Mappings {
+		m := cfg.Mappings[i]
+		if m.ResourceID == resID && m.ServiceID == serviceID && (profID == "" || m.ProfileID == profID) {
+			if accountID == "" || m.AccountID == accountID {
+				return &m
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) openBridgeModalForAsset(res bastion.ResourceItem, svc bastion.ServiceBrief, preselectedAccID string) {
+	st := a.status.Peek()
+	if !st.Connected {
+		a.toast("error", "请先连接堡垒机")
+		return
+	}
+	ip := a.resourceAddrPeek(res)
+	nextPort := a.store.NextAvailableSSHBridgePort()
+
+	draft := &bridgeModalDraft{
+		Mode:        "add",
+		ProfileID:   st.ProfileID,
+		ProfileName: st.ProfileName,
+		ResourceID:  res.ResourceID,
+		ServerName:  res.ResourceName,
+		ServerIP:    ip,
+		ServiceID:   svc.ServiceID,
+		ServiceType: svc.ServiceType,
+		Loading:     ui.NewSignal(true),
+		Accounts:    ui.NewSignalFunc([]bastion.ServiceAccount{}, nil),
+		AccountID:   ui.NewSignal(preselectedAccID),
+		LocalPort:   ui.NewSignal(strconv.Itoa(nextPort)),
+		LocalUser:   ui.NewSignal("root"),
+		Enabled:     ui.NewSignal(true),
+		Saving:      ui.NewSignal(false),
+	}
+
+	// If drawer already loaded this service's detail, populate immediately without extra round-trip.
+	if ds := a.drawerService.Peek(); ds != nil && ds.ServiceID == svc.ServiceID {
+		if dd := a.drawerDetail.Peek(); dd != nil {
+			populateBridgeDraftAccounts(draft, dd, preselectedAccID)
+			a.bridgeModal.Set(draft)
+			return
+		}
+	}
+
+	a.bridgeModal.Set(draft)
+	c, err := a.activeClient()
+	if err != nil {
+		draft.Loading.Set(false)
+		return
+	}
+	go func() {
+		detail, err := c.GetService(svc.ServiceID)
+		a.post(func() {
+			if a.bridgeModal.Peek() != draft {
+				return
+			}
+			if err != nil {
+				draft.Loading.Set(false)
+				a.toast("error", "加载从账号失败: "+err.Error())
+				return
+			}
+			populateBridgeDraftAccounts(draft, &detail, preselectedAccID)
+		})
+	}()
+}
+
+func populateBridgeDraftAccounts(draft *bridgeModalDraft, detail *bastion.ServiceDetail, preselectedAccID string) {
+	var usable []bastion.ServiceAccount
+	for _, acc := range detail.Accounts {
+		if !(acc.IsPrivileged && acc.OnlySwitchFromNormal) {
+			usable = append(usable, acc)
+		}
+	}
+	if len(usable) == 0 {
+		usable = detail.Accounts
+	}
+	draft.Accounts.Set(usable)
+
+	chosenID := preselectedAccID
+	if chosenID == "" && detail.LastAccess != nil && detail.LastAccess.AccountID != "" {
+		for _, acc := range usable {
+			if acc.ID == detail.LastAccess.AccountID {
+				chosenID = acc.ID
+				break
+			}
+		}
+	}
+	if chosenID == "" && len(usable) > 0 {
+		chosenID = usable[0].ID
+	}
+	draft.AccountID.Set(chosenID)
+	for _, acc := range usable {
+		if acc.ID == chosenID {
+			clean := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(acc.Name), "*"))
+			draft.AccountName = clean
+			if clean != "" {
+				draft.LocalUser.Set(clean)
+			}
+			break
+		}
+	}
+	draft.Loading.Set(false)
+}
+
+func (a *App) openEditBridgeModal(mp bastion.SSHBridgeMapping) {
+	draft := &bridgeModalDraft{
+		Mode:        "edit",
+		ID:          mp.ID,
+		ProfileID:   mp.ProfileID,
+		ProfileName: mp.ProfileName,
+		ResourceID:  mp.ResourceID,
+		ServerName:  mp.ServerName,
+		ServerIP:    mp.ServerIP,
+		ServiceID:   mp.ServiceID,
+		ServiceType: mp.ServiceType,
+		Loading:     ui.NewSignal(false),
+		Accounts: ui.NewSignalFunc([]bastion.ServiceAccount{
+			{ID: mp.AccountID, Name: mp.AccountName},
+		}, nil),
+		AccountID:   ui.NewSignal(mp.AccountID),
+		AccountName: mp.AccountName,
+		LocalPort:   ui.NewSignal(strconv.Itoa(mp.LocalPort)),
+		LocalUser:   ui.NewSignal(mp.LocalUser),
+		Enabled:     ui.NewSignal(mp.Enabled),
+		Saving:      ui.NewSignal(false),
+	}
+	a.bridgeModal.Set(draft)
+
+	// If connected to the same bastion profile, refresh full account list in background so user can switch account.
+	st := a.status.Peek()
+	if st.Connected && st.ProfileID == mp.ProfileID {
+		if c, err := a.activeClient(); err == nil {
+			go func() {
+				detail, err := c.GetService(mp.ServiceID)
+				if err != nil {
+					return
+				}
+				a.post(func() {
+					if a.bridgeModal.Peek() != draft {
+						return
+					}
+					var usable []bastion.ServiceAccount
+					for _, acc := range detail.Accounts {
+						if !(acc.IsPrivileged && acc.OnlySwitchFromNormal) {
+							usable = append(usable, acc)
+						}
+					}
+					if len(usable) > 0 {
+						draft.Accounts.Set(usable)
+					}
+				})
+			}()
+		}
+	}
+}
+
+func (a *App) saveBridgeModal() {
+	m := a.bridgeModal.Peek()
+	if m == nil {
+		return
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(m.LocalPort.Peek()))
+	if err != nil || port < 1024 || port > 65535 {
+		a.toast("error", "本地端口请填写 1024 ~ 65535 之间的数字")
+		return
+	}
+	accID := strings.TrimSpace(m.AccountID.Peek())
+	if accID == "" || accID == "0" {
+		a.toast("error", "请选择堡垒机托管从账号")
+		return
+	}
+	accName := m.AccountName
+	for _, acc := range m.Accounts.Peek() {
+		if acc.ID == accID {
+			accName = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(acc.Name), "*"))
+			break
+		}
+	}
+	localUser := strings.TrimSpace(m.LocalUser.Peek())
+	if localUser == "" {
+		localUser = accName
+	}
+
+	m.Saving.Set(true)
+	saved, err := a.store.SaveSSHBridgeMapping(bastion.SSHBridgeMapping{
+		ID:          m.ID,
+		ProfileID:   m.ProfileID,
+		ProfileName: m.ProfileName,
+		ResourceID:  m.ResourceID,
+		ServerName:  m.ServerName,
+		ServerIP:    m.ServerIP,
+		ServiceID:   m.ServiceID,
+		ServiceType: m.ServiceType,
+		AccountID:   accID,
+		AccountName: accName,
+		LocalPort:   port,
+		LocalUser:   localUser,
+		Enabled:     m.Enabled.Peek(),
+	})
+	if err != nil {
+		m.Saving.Set(false)
+		a.toast("error", err.Error())
+		return
+	}
+	a.bridgeModal.Set(nil)
+	a.syncBridgeManager(a.store.SSHBridgeConfig())
+	a.toast("success", fmt.Sprintf("已绑定 127.0.0.1:%d → %s", saved.LocalPort, saved.ServerName))
+}
+
+func (a *App) toggleBridgeMapping(id string, enabled bool) {
+	if err := a.store.SetSSHBridgeMappingEnabled(id, enabled); err != nil {
+		a.toast("error", err.Error())
+		return
+	}
+	a.syncBridgeManager(a.store.SSHBridgeConfig())
+	if enabled {
+		a.toast("success", "已启用端口监听")
+	} else {
+		a.toast("info", "已停止端口监听")
+	}
+}
+
+func (a *App) deleteBridgeMapping(mp bastion.SSHBridgeMapping) {
+	a.deleteConfirm.Set(&deleteConfirmState{
+		Title:   "删除 SSH 桥接映射",
+		Message: fmt.Sprintf("确定删除 127.0.0.1:%d（%s）？", mp.LocalPort, mp.ServerName),
+		OnOK: func() {
+			if err := a.store.DeleteSSHBridgeMapping(mp.ID); err != nil {
+				a.toast("error", err.Error())
+				return
+			}
+			a.syncBridgeManager(a.store.SSHBridgeConfig())
+			a.toast("success", "已删除映射")
+		},
+	})
+}
+
+func (a *App) resetBridgeUpstream(id string) {
+	if a.bridgeMgr != nil {
+		a.bridgeMgr.ResetUpstream(id)
+	}
+	a.toast("info", "已重置上游隧道，下次连接将重新申请")
+}
+
+func (a *App) saveBridgePassword() {
+	pw := strings.TrimSpace(a.bridgePassDraft.Peek())
+	cfg, err := a.store.SetSSHBridgePassword(pw)
+	if err != nil {
+		a.toast("error", err.Error())
+		return
+	}
+	a.syncBridgeManager(cfg)
+	a.toast("success", "已更新本地固定密码")
+}
+
+func (a *App) regenerateBridgePassword() {
+	cfg, err := a.store.RegenerateSSHBridgePassword()
+	if err != nil {
+		a.toast("error", err.Error())
+		return
+	}
+	a.syncBridgeManager(cfg)
+	a.toast("success", "已重新生成本地固定密码")
+}
+
+func (a *App) saveBridgeBasePort() {
+	p, err := strconv.Atoi(strings.TrimSpace(a.bridgeBasePortDraft.Peek()))
+	if err != nil {
+		a.toast("error", "起始端口格式无效")
+		return
+	}
+	cfg, err := a.store.SetSSHBridgeBasePort(p)
+	if err != nil {
+		a.toast("error", err.Error())
+		return
+	}
+	a.syncBridgeManager(cfg)
+	a.toast("success", fmt.Sprintf("起始端口已更新为 %d", cfg.BasePort))
+}
+
+func (a *App) copyBridgeSSHConfig() {
+	txt := bastion.GenerateSSHConfig(a.bridgeCfg.Peek())
+	a.copyText(txt, "SSH Config 配置片段")
+}
+
+func (a *App) exportBridgeSSHConfig() {
+	a.mu.RLock()
+	w := a.win
+	a.mu.RUnlock()
+
+	txt := bastion.GenerateSSHConfig(a.bridgeCfg.Peek())
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:      w,
+			Title:       "导出 SSH Config",
+			DefaultPath: "moongate-ssh-config",
+			Filters: []mygo.FileFilter{
+				{Name: "SSH Config (*)", Extensions: []string{"*"}},
+			},
+		})
+		if err != nil || strings.TrimSpace(path) == "" {
+			return
+		}
+		if err := os.WriteFile(path, []byte(txt), 0o600); err != nil {
+			a.post(func() { a.toast("error", "导出失败: "+err.Error()) })
+			return
+		}
+		a.post(func() { a.toast("success", "已导出 SSH Config") })
 	}()
 }

@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -194,6 +196,57 @@ type LocalConfigExport struct {
 	Settings          *AppSettings      `json:"settings,omitempty"`
 }
 
+// SSHBridgeMapping binds a specific bastion SSH asset + account to a fixed loopback TCP port.
+type SSHBridgeMapping struct {
+	ID          string `json:"id"`
+	ProfileID   string `json:"profileId"`
+	ProfileName string `json:"profileName,omitempty"`
+	ResourceID  int    `json:"resourceId"`
+	ServerName  string `json:"serverName"`
+	ServerIP    string `json:"serverIp"`
+	ServiceID   int    `json:"serviceId"`
+	ServiceType int    `json:"serviceType"` // 16 = SSH
+	AccountID   string `json:"accountId"`
+	AccountName string `json:"accountName"`
+	LocalPort   int    `json:"localPort"`
+	LocalUser   string `json:"localUser,omitempty"`
+	Enabled     bool   `json:"enabled"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
+// SSHBridgeConfig stores pure-local static-port SSH bridge settings & mappings.
+type SSHBridgeConfig struct {
+	Password    string             `json:"password"`
+	HostKeySeed string             `json:"hostKeySeed"`
+	BasePort    int                `json:"basePort,omitempty"` // default 22001
+	Mappings    []SSHBridgeMapping `json:"mappings"`
+}
+
+func DefaultSSHBridgeConfig() SSHBridgeConfig {
+	return SSHBridgeConfig{
+		Password:    newBridgePassword(),
+		HostKeySeed: newHexToken(32),
+		BasePort:    22001,
+		Mappings:    []SSHBridgeMapping{},
+	}
+}
+
+func (c SSHBridgeConfig) Normalized() SSHBridgeConfig {
+	if c.BasePort < 1024 || c.BasePort > 65000 {
+		c.BasePort = 22001
+	}
+	if strings.TrimSpace(c.Password) == "" {
+		c.Password = newBridgePassword()
+	}
+	if strings.TrimSpace(c.HostKeySeed) == "" {
+		c.HostKeySeed = newHexToken(32)
+	}
+	if c.Mappings == nil {
+		c.Mappings = []SSHBridgeMapping{}
+	}
+	return c
+}
+
 // AppConfig holds saved bastion profiles and pure-local tool settings (shared across all accounts).
 type AppConfig struct {
 	ActiveProfileID   string            `json:"activeProfileId"`
@@ -204,6 +257,7 @@ type AppConfig struct {
 	UIViewMode        string            `json:"uiViewMode,omitempty"` // "table" | "cards"
 	Privacy           *PrivacyConfig    `json:"privacy,omitempty"`
 	Settings          *AppSettings      `json:"settings,omitempty"`
+	SSHBridge         *SSHBridgeConfig  `json:"sshBridge,omitempty"`
 }
 
 // Store persists AppConfig to UserData/moongate.json (auto-migrating legacy BastionHub configs).
@@ -294,6 +348,10 @@ func (s *Store) load() {
 					norm.UpdateRepo = ""
 				}
 				cfg.Settings = &norm
+			}
+			if cfg.SSHBridge != nil {
+				norm := cfg.SSHBridge.Normalized()
+				cfg.SSHBridge = &norm
 			}
 			s.cfg = cfg
 			if migrated {
@@ -625,8 +683,218 @@ func (s *Store) ImportLocalConfig(data []byte) error {
 	return s.saveLocked()
 }
 
+func (s *Store) SSHBridgeConfig() SSHBridgeConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.SSHBridge == nil {
+		def := DefaultSSHBridgeConfig()
+		s.cfg.SSHBridge = &def
+		_ = s.saveLocked()
+	} else {
+		beforePw := s.cfg.SSHBridge.Password
+		beforeSeed := s.cfg.SSHBridge.HostKeySeed
+		norm := s.cfg.SSHBridge.Normalized()
+		s.cfg.SSHBridge = &norm
+		if beforePw != norm.Password || beforeSeed != norm.HostKeySeed {
+			_ = s.saveLocked()
+		}
+	}
+	cp := *s.cfg.SSHBridge
+	cp.Mappings = append([]SSHBridgeMapping(nil), cp.Mappings...)
+	return cp
+}
+
+func (s *Store) SetSSHBridgePassword(password string) (SSHBridgeConfig, error) {
+	pw := strings.TrimSpace(password)
+	if pw == "" {
+		return SSHBridgeConfig{}, errors.New("本地固定密码不能为空")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.SSHBridge == nil {
+		def := DefaultSSHBridgeConfig()
+		s.cfg.SSHBridge = &def
+	}
+	s.cfg.SSHBridge.Password = pw
+	norm := s.cfg.SSHBridge.Normalized()
+	s.cfg.SSHBridge = &norm
+	if err := s.saveLocked(); err != nil {
+		return SSHBridgeConfig{}, err
+	}
+	cp := *s.cfg.SSHBridge
+	cp.Mappings = append([]SSHBridgeMapping(nil), cp.Mappings...)
+	return cp, nil
+}
+
+func (s *Store) RegenerateSSHBridgePassword() (SSHBridgeConfig, error) {
+	return s.SetSSHBridgePassword(newBridgePassword())
+}
+
+func (s *Store) SetSSHBridgeBasePort(port int) (SSHBridgeConfig, error) {
+	if port < 1024 || port > 65000 {
+		return SSHBridgeConfig{}, errors.New("起始端口需在 1024 ~ 65000 之间")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.SSHBridge == nil {
+		def := DefaultSSHBridgeConfig()
+		s.cfg.SSHBridge = &def
+	}
+	s.cfg.SSHBridge.BasePort = port
+	norm := s.cfg.SSHBridge.Normalized()
+	s.cfg.SSHBridge = &norm
+	if err := s.saveLocked(); err != nil {
+		return SSHBridgeConfig{}, err
+	}
+	cp := *s.cfg.SSHBridge
+	cp.Mappings = append([]SSHBridgeMapping(nil), cp.Mappings...)
+	return cp, nil
+}
+
+func (s *Store) NextAvailableSSHBridgePort() int {
+	cfg := s.SSHBridgeConfig()
+	used := make(map[int]bool, len(cfg.Mappings))
+	for _, m := range cfg.Mappings {
+		used[m.LocalPort] = true
+	}
+	p := cfg.BasePort
+	if p < 1024 || p > 65000 {
+		p = 22001
+	}
+	for p <= 65535 && used[p] {
+		p++
+	}
+	if p > 65535 {
+		p = 22001
+		for p <= 65535 && used[p] {
+			p++
+		}
+	}
+	return p
+}
+
+func (s *Store) SaveSSHBridgeMapping(m SSHBridgeMapping) (SSHBridgeMapping, error) {
+	if m.LocalPort < 1024 || m.LocalPort > 65535 {
+		return SSHBridgeMapping{}, errors.New("本地端口需在 1024 ~ 65535 之间")
+	}
+	if strings.TrimSpace(m.ProfileID) == "" {
+		return SSHBridgeMapping{}, errors.New("缺少堡垒机环境标识")
+	}
+	if m.ServiceID <= 0 {
+		return SSHBridgeMapping{}, errors.New("缺少 SSH 服务标识")
+	}
+	if strings.TrimSpace(m.AccountID) == "" {
+		return SSHBridgeMapping{}, errors.New("请选择绑定的从账号")
+	}
+	m.ServerName = strings.TrimSpace(m.ServerName)
+	m.ServerIP = strings.TrimSpace(m.ServerIP)
+	m.AccountName = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(m.AccountName), "*"))
+	m.LocalUser = strings.TrimSpace(m.LocalUser)
+	if m.LocalUser == "" {
+		m.LocalUser = m.AccountName
+	}
+	if m.LocalUser == "" {
+		m.LocalUser = "root"
+	}
+	if m.ServiceType == 0 {
+		m.ServiceType = 16
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.SSHBridge == nil {
+		def := DefaultSSHBridgeConfig()
+		s.cfg.SSHBridge = &def
+	}
+	norm := s.cfg.SSHBridge.Normalized()
+	for _, existing := range norm.Mappings {
+		if existing.ID != m.ID && existing.LocalPort == m.LocalPort {
+			return SSHBridgeMapping{}, fmt.Errorf("本地端口 %d 已被「%s」占用", m.LocalPort, existing.ServerName)
+		}
+	}
+
+	now := time.Now().Unix()
+	updated := false
+	for i := range norm.Mappings {
+		if norm.Mappings[i].ID == m.ID && m.ID != "" {
+			m.CreatedAt = norm.Mappings[i].CreatedAt
+			if m.CreatedAt == 0 {
+				m.CreatedAt = now
+			}
+			norm.Mappings[i] = m
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		if m.ID == "" {
+			m.ID = newID()
+		}
+		if m.CreatedAt == 0 {
+			m.CreatedAt = now
+		}
+		norm.Mappings = append(norm.Mappings, m)
+	}
+	sort.Slice(norm.Mappings, func(i, j int) bool {
+		if norm.Mappings[i].LocalPort != norm.Mappings[j].LocalPort {
+			return norm.Mappings[i].LocalPort < norm.Mappings[j].LocalPort
+		}
+		return norm.Mappings[i].CreatedAt < norm.Mappings[j].CreatedAt
+	})
+	s.cfg.SSHBridge = &norm
+	return m, s.saveLocked()
+}
+
+func (s *Store) SetSSHBridgeMappingEnabled(id string, enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.SSHBridge == nil {
+		return nil
+	}
+	for i := range s.cfg.SSHBridge.Mappings {
+		if s.cfg.SSHBridge.Mappings[i].ID == id {
+			s.cfg.SSHBridge.Mappings[i].Enabled = enabled
+			return s.saveLocked()
+		}
+	}
+	return nil
+}
+
+func (s *Store) DeleteSSHBridgeMapping(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.SSHBridge == nil {
+		return nil
+	}
+	out := make([]SSHBridgeMapping, 0, len(s.cfg.SSHBridge.Mappings))
+	for _, m := range s.cfg.SSHBridge.Mappings {
+		if m.ID != id {
+			out = append(out, m)
+		}
+	}
+	s.cfg.SSHBridge.Mappings = out
+	return s.saveLocked()
+}
+
 func newID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+func newHexToken(numBytes int) string {
+	b := make([]byte, numBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func newBridgePassword() string {
+	const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	raw := make([]byte, 12)
+	_, _ = rand.Read(raw)
+	out := make([]byte, len(raw))
+	for i, b := range raw {
+		out[i] = alphabet[int(b)%len(alphabet)]
+	}
+	return "mg-" + string(out)
 }

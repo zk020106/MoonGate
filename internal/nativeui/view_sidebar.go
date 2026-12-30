@@ -223,6 +223,15 @@ func (a *App) renderSidebar() {
 					},
 					func() { a.selectFilter(filterState{Kind: "history"}) },
 				)
+				a.sidebarNavItem(
+					icPlug, colSSH, "SSH 桥接",
+					func() string { return strconv.Itoa(len(a.bridgeCfg.Get().Mappings)) },
+					func() bool { return a.page.Get() == pageBridge },
+					func() {
+						a.drawerOpen.Set(false)
+						a.page.Set(pageBridge)
+					},
+				)
 			})
 
 			// System resource groups

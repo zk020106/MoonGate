@@ -11,7 +11,7 @@ import (
 
 var (
 	stTableCols = s.Of(
-		s.Columns(s.Tracks(s.Fr(1.25).Min(190), s.Fr(0.85).Min(150), s.Fr(2).Min(240), s.Fixed(34))),
+		s.Columns(s.Tracks(s.Fr(1.25).Min(190), s.Fr(0.85).Min(150), s.Fr(2).Min(240), s.Fixed(62))),
 		s.GapX(12),
 		s.Align(s.Center),
 		s.Padding(0, 14),
@@ -452,8 +452,9 @@ func (a *App) renderAssetsTable() {
 						}
 					})
 
-					// Favorite action column
-					ui.Row().Style(s.Justify(s.End)).Children(func() {
+					// Bridge + Favorite actions column
+					ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(2)).Children(func() {
+						a.renderBridgeAction(r)
 						a.renderFavoriteAction(r)
 					})
 				})
@@ -524,7 +525,10 @@ func (a *App) renderAssetsCards() {
 							a.renderAddressControl(r)
 						})
 					})
-					a.renderFavoriteAction(r)
+					ui.Row().Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
+						a.renderBridgeAction(r)
+						a.renderFavoriteAction(r)
+					})
 				})
 
 				// Bottom subtle footer: service quick-launch pills
@@ -614,6 +618,48 @@ func (a *App) renderAddressControl(r bastion.ResourceItem) {
 		}).Children(func() {
 			renderIcon(icCopy, 11, s.Color{})
 		})
+	})
+}
+
+func (a *App) renderBridgeAction(r bastion.ResourceItem) {
+	sshSvc := firstSSHService(r)
+	if sshSvc == nil {
+		return
+	}
+	res := r
+	svc := *sshSvc
+	ui.Dynamic(func() {
+		mp := a.mappingForResource(res.ResourceID)
+		if mp != nil {
+			addr := fmt.Sprintf("127.0.0.1:%d", mp.LocalPort)
+			ui.ButtonBase().
+				Label("管理 SSH 桥接").
+				Tooltip("已桥接 " + addr + "（点击查看）").
+				Style(
+					stGhostIconBtn,
+					s.Background(colSSHBg),
+					s.TextColor(colSSH),
+					s.Hover(s.Background(colAccentSoft), s.TextColor(colAccent)),
+				).
+				OnClick(func() {
+					a.drawerOpen.Set(false)
+					a.page.Set(pageBridge)
+				}).
+				Children(func() {
+					renderIcon(icPlug, 13, s.Color{})
+				})
+			return
+		}
+		ui.ButtonBase().
+			Label("配置 SSH 桥接").
+			Tooltip("分配固定本地 SSH 端口").
+			Style(stGhostIconBtn).
+			OnClick(func() {
+				a.openBridgeModalForAsset(res, svc, "")
+			}).
+			Children(func() {
+				renderIcon(icPlug, 13, s.Color{})
+			})
 	})
 }
 

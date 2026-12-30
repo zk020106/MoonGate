@@ -262,6 +262,14 @@ func (l *Launcher) LaunchLocalTool(client *Client, hexParam string, tool LocalTo
 		overrideName = "PUTTY"
 		overridePath = filepath.Join(hostDir, "putty.exe")
 
+	case "bridge-ssh-server":
+		meta.Kind = "ssh-bridge"
+		if err := EnqueueBridgeJob(hostDir, meta); err != nil {
+			return "", err
+		}
+		overrideName = "PUTTY"
+		overridePath = filepath.Join(hostDir, "putty.exe")
+
 	case "bridge-dbx":
 		meta.Kind = "dbx"
 		meta.TargetExe = overridePath

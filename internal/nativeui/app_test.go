@@ -401,6 +401,42 @@ func TestNativeUIAllViewsAndHygiene(t *testing.T) {
 		t.Fatalf("expected batch mode exited and selection cleared")
 	}
 
+	// 12. Static-Port SSH Bridge page & modal
+	if err := tt.Click("SSH 桥接"); err != nil {
+		t.Fatalf("open SSH bridge page: %v", err)
+	}
+	if !tt.HasText("本地固定密码") || !tt.HasText("暂无固定端口映射") {
+		t.Fatalf("expected SSH bridge empty state, got: %v", tt.Texts())
+	}
+	if _, err := app.store.SaveSSHBridgeMapping(bastion.SSHBridgeMapping{
+		ProfileID:   app.status.Peek().ProfileID,
+		ProfileName: "生产堡垒机",
+		ResourceID:  1001,
+		ServerName:  "prod-api-01",
+		ServerIP:    "192.0.2.10",
+		ServiceID:   2001,
+		ServiceType: 16,
+		AccountID:   "acc-root",
+		AccountName: "root",
+		LocalPort:   22001,
+		LocalUser:   "root",
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("SaveSSHBridgeMapping: %v", err)
+	}
+	app.bridgeCfg.Set(app.store.SSHBridgeConfig())
+	tt.Frame()
+	if !tt.HasText("127.0.0.1:22001") || !tt.HasText("prod-api-01") {
+		t.Fatalf("expected mapped host in SSH bridge table, got: %v", tt.Texts())
+	}
+	if err := tt.Click("编辑映射"); err != nil {
+		t.Fatalf("open edit bridge modal: %v", err)
+	}
+	if !tt.HasText("编辑 SSH 桥接映射") || !tt.HasText("保存映射") {
+		t.Fatalf("expected edit bridge modal content, got: %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+
 	// Reactive hygiene assertions
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("untracked signal reads: %v", u)

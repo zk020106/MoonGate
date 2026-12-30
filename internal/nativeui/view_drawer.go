@@ -134,8 +134,47 @@ func (a *App) renderDrawerOverlay() {
 			})
 		})
 
-		// Drawer Footer Launch CTA
-		ui.Box().Style(stDrawerFoot).Children(func() {
+		// Drawer Footer Launch CTA (+ Static SSH Bridge shortcut for SSH services)
+		ui.Column().Style(stDrawerFoot, s.Gap(8)).Children(func() {
+			if svcVal.ServiceType == 16 {
+				ui.Dynamic(func() {
+					accID := a.drawerAccountID.Get()
+					mp := a.mappingForServiceAccount(resVal.ResourceID, svcVal.ServiceID, accID)
+					if mp != nil {
+						addr := "127.0.0.1:" + strconv.Itoa(mp.LocalPort)
+						ui.ButtonBase().
+							Label("已桥接 " + addr).
+							Tooltip("点击管理固定端口映射").
+							Style(
+								stSecondaryBtn, s.Width(s.Fill), s.Height(32),
+								s.Background(colSSHBg), s.BorderColor(colSSH), s.TextColor(colSSH),
+							).
+							OnClick(func() {
+								a.drawerOpen.Set(false)
+								a.page.Set(pageBridge)
+							}).
+							Children(func() {
+								renderIcon(icPlug, 13, colSSH)
+								ui.Text("已桥接 " + addr).Style(s.Font(a.monoFont), s.FontSize(12), s.FontWeight(s.Semibold))
+							})
+						return
+					}
+					ui.ButtonBase().
+						Label("配置固定端口桥接").
+						Disabled(func() bool {
+							return a.drawerLoading.Get() || a.drawerDetail.Get() == nil || a.drawerAccountID.Get() == "" || a.drawerAccountID.Get() == "0"
+						}).
+						Style(stSecondaryBtn, s.Width(s.Fill), s.Height(32)).
+						OnClick(func() {
+							a.openBridgeModalForAsset(resVal, svcVal, a.drawerAccountID.Peek())
+						}).
+						Children(func() {
+							renderIcon(icPlug, 13, colSSH)
+							ui.Text("固定端口桥接").Style(s.NoWrap(true))
+						})
+				})
+			}
+
 			ui.ButtonBase().
 				Label("连接").
 				Disabled(func() bool {

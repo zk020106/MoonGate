@@ -15,16 +15,29 @@ import (
 
 // BridgeJob describes a pending local protocol handoff written right before tunnel.exe runs.
 type BridgeJob struct {
-	ID          string `json:"id"`
-	CreatedAt   int64  `json:"createdAt"`
-	Kind        string `json:"kind"`        // "netcatty" | "netcatty-uri" | "dbx"
-	TargetExe   string `json:"targetExe"`   // Optional explicit exe path (Netcatty.exe / dbx.exe)
-	ServerName  string `json:"serverName"`  // Display name for tab / connection
-	ServerIP    string `json:"serverIp"`    // Original server IP for display
-	ServiceType int    `json:"serviceType"` // Bastion serviceType (16=SSH, 2=Telnet, 8=MySQL, 4=Oracle, 25=PG, 3=MSSQL...)
-	DBType      string `json:"dbType"`      // DBX type: mysql, postgres, oracle, sqlserver, db2, informix
-	Database    string `json:"database"`    // Optional database / SID / service_name
-	Username    string `json:"username"`    // Account name fallback
+	ID            string `json:"id"`
+	CreatedAt     int64  `json:"createdAt"`
+	Kind          string `json:"kind"`                    // "netcatty" | "netcatty-uri" | "motty" | "motty-sftp" | "putty" | "dbx" | "ssh-bridge"
+	TargetExe     string `json:"targetExe"`               // Optional explicit exe path (Netcatty.exe / dbx.exe)
+	CallbackAddr  string `json:"callbackAddr,omitempty"`  // Loopback callback address for "ssh-bridge" handoff
+	CallbackToken string `json:"callbackToken,omitempty"` // One-time secret token for "ssh-bridge" callback
+	ServerName    string `json:"serverName"`              // Display name for tab / connection
+	ServerIP      string `json:"serverIp"`                // Original server IP for display
+	ServiceType   int    `json:"serviceType"`             // Bastion serviceType (16=SSH, 2=Telnet, 8=MySQL, 4=Oracle, 25=PG, 3=MSSQL...)
+	DBType        string `json:"dbType"`                  // DBX type: mysql, postgres, oracle, sqlserver, db2, informix
+	Database      string `json:"database"`                // Optional database / SID / service_name
+	Username      string `json:"username"`                // Account name fallback
+}
+
+// sshBridgeHandoffPayload is sent over loopback TCP from putty.exe shim to MoonGate's SSHBridgeManager
+// so ephemeral bastion credentials stay strictly in memory and never touch disk.
+type sshBridgeHandoffPayload struct {
+	Token string `json:"token"`
+	Proto string `json:"proto"`
+	Host  string `json:"host"`
+	Port  string `json:"port"`
+	User  string `json:"user"`
+	Pass  string `json:"pass"`
 }
 
 func bridgeJobsFilePath(cacheDir string) string {
@@ -135,7 +148,7 @@ func popMatchingBridgeJob(cacheDir string, wantDB bool, titleHint, userHint stri
 	userHint = strings.TrimSpace(userHint)
 
 	matchIdx := -1
-	// Pass 1 (FIFO): match ServerName against tunnel.exe's -title hint
+	// Pass 1 (FIFO): match ServerIP or ServerName against tunnel.exe's -title hint
 	if titleHint != "" {
 		lowHint := strings.ToLower(titleHint)
 		for i := 0; i < len(jobs); i++ {
@@ -143,8 +156,10 @@ func popMatchingBridgeJob(cacheDir string, wantDB bool, titleHint, userHint stri
 			if now-j.CreatedAt > 60 || (j.Kind == "dbx") != wantDB {
 				continue
 			}
+			sip := strings.ToLower(strings.TrimSpace(j.ServerIP))
 			sn := strings.ToLower(strings.TrimSpace(j.ServerName))
-			if sn != "" && (sn == lowHint || strings.Contains(lowHint, sn) || strings.Contains(sn, lowHint)) {
+			if (sip != "" && (sip == lowHint || strings.Contains(lowHint, sip))) ||
+				(sn != "" && (sn == lowHint || strings.Contains(lowHint, sn) || strings.Contains(sn, lowHint))) {
 				matchIdx = i
 				break
 			}
@@ -350,6 +365,20 @@ func runNetcattyBridge(args []string, cacheDir string) {
 	if job != nil {
 		targetExe = strings.TrimSpace(job.TargetExe)
 		kind = job.Kind
+	}
+
+	// Forwarding to MoonGate built-in static-port SSH bridge via in-memory loopback callback.
+	if kind == "ssh-bridge" && job != nil && strings.TrimSpace(job.CallbackAddr) != "" {
+		appendBridgeLog(cacheDir, fmt.Sprintf("handoff ssh-bridge cb=%s proto=%s host=%s:%s user=%s", job.CallbackAddr, proto, host, port, user))
+		deliverSSHBridgeHandoff(job.CallbackAddr, sshBridgeHandoffPayload{
+			Token: job.CallbackToken,
+			Proto: proto,
+			Host:  host,
+			Port:  port,
+			User:  user,
+			Pass:  pass,
+		})
+		return
 	}
 
 	// Forwarding to original built-in PuTTY (putty-orig.exe)
@@ -672,6 +701,21 @@ func runDBXBridge(args []string, cacheDir string) {
 		return
 	}
 	_ = openShellURI(deepLink)
+}
+
+func deliverSSHBridgeHandoff(addr string, payload sshBridgeHandoffPayload) {
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	_, _ = conn.Write(data)
 }
 
 func openShellURI(uri string) error {

@@ -53,7 +53,8 @@
 - `tunnelxml.go` — AES-128-CBC decrypt/encrypt and JSON/XML `worktool` payload rewriting.
 - `tunnel_proc_windows.go` — Win32 process check to stop foreign `tunnel.exe` instances.
 - `launcher.go` — `runapp.jar` extraction, bridge exe sync, temp file spawning, and runtime cache cleanup.
-- `bridge.go` — Netcatty / Motty / `ssh://` / `sftp://` / `dbx://` / PuTTY protocol bridge and sanitized logging.
+- `bridge.go` — Netcatty / Motty / `ssh://` / `sftp://` / `dbx://` / PuTTY / SSH-bridge handoff shim and sanitized logging.
+- `sshbridge.go` — Built-in static-port loopback SSH-to-SSH bridge (`golang.org/x/crypto/ssh`) supporting PTY, exec, SFTP, local/remote port forwarding, upstream multiplexing, deterministic Ed25519 host keys, and `~/.ssh/config` export.
 
 ### Native UI (`internal/nativeui/`)
 - `app.go` — Reactive signal store, async backend actions, configurable heartbeat loop, system tray, single-instance focus, and global/in-app shortcuts.
@@ -61,6 +62,7 @@
 - `icons.go` — Brand logo SVG, monochrome chrome icons, `.exe` PNG GPU bitmap cache (`*ui.Bitmap`), protocol & host role badges.
 - `view_sidebar.go` — 222px left sidebar (brand, bastion profile switcher, groups, favorites, bottom nav, settings & theme toggle).
 - `view_assets.go` — Asset workspace (toolbar, Table & Card views, split service pills with native `ui.PopoverBase`).
+- `view_bridge.go` — Static-port SSH Bridge management page (global local password, fixed port mappings, live session status, and `~/.ssh/config` export).
 - `view_drawer.go` — Right slide-over connection drawer (`ui.DialogBase`).
 - `view_palette.go` — Floating `Ctrl+K` quick-launcher with keyboard navigation (`↑↓`, `Enter`, `Tab`, `Esc`).
 - `view_privacy.go` — Toolbar Privacy Mode popover and dynamic GPU Gaussian blur helper.

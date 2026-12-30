@@ -2,6 +2,13 @@
 
 All notable changes to **MoonGate（运维客户端）** (formerly BastionHub) will be documented in this file.
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- **Static-Port SSH Bridge (`127.0.0.1:<port>`)**: Bind any bastion SSH asset + managed account to a fixed loopback port with a global local fixed password and deterministic per-mapping Ed25519 host keys, allowing permanent saved hosts, MCP, SFTP, and local/remote port forwarding (`-L` / `-D` / `-R`) in Netcatty, Motty, VS Code Remote-SSH, and OpenSSH without temporary one-time ports.
+- **In-Memory Tunnel Handoff & Upstream Multiplexing**: Lazily wakes Venustech `tunnel.exe` on demand and passes ephemeral bastion credentials back over a token-verified loopback callback (never written to disk), multiplexes concurrent channels onto live upstream tunnels with automatic fallback and idle reclamation, and displays a friendly diagnostic in the terminal if the bastion session needs login/CAPTCHA.
+- **SSH Bridge Management Page & `~/.ssh/config` Export**: Added a dedicated sidebar **SSH 桥接** page (password management, base port, live session status, enable/disable/reset/edit/delete, one-click copy/export `~/.ssh/config`) plus quick bridge actions on asset rows, cards, and the connection drawer.
+
 ## [0.3.1] - 2026-12-30
 
 ### Fixed
