@@ -1,7 +1,7 @@
 {
   "name": "MoonGate",
   "identifier": "com.mochou.moongate",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "out": "build",
   "linux": {
     "webview": false

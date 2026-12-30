@@ -411,6 +411,7 @@ func TestNativeUIAllViewsAndHygiene(t *testing.T) {
 	if _, err := app.store.SaveSSHBridgeMapping(bastion.SSHBridgeMapping{
 		ProfileID:   app.status.Peek().ProfileID,
 		ProfileName: "生产堡垒机",
+		GroupName:   "核心业务集群",
 		ResourceID:  1001,
 		ServerName:  "prod-api-01",
 		ServerIP:    "192.0.2.10",
@@ -426,8 +427,8 @@ func TestNativeUIAllViewsAndHygiene(t *testing.T) {
 	}
 	app.bridgeCfg.Set(app.store.SSHBridgeConfig())
 	tt.Frame()
-	if !tt.HasText("127.0.0.1:22001") || !tt.HasText("prod-api-01") {
-		t.Fatalf("expected mapped host in SSH bridge table, got: %v", tt.Texts())
+	if !tt.HasText("127.0.0.1:22001") || !tt.HasText("prod-api-01") || !tt.HasText("核心业务集群") || !tt.HasText("导出 CSV") {
+		t.Fatalf("expected mapped host & group & CSV button in SSH bridge table, got: %v", tt.Texts())
 	}
 	if err := tt.Click("编辑映射"); err != nil {
 		t.Fatalf("open edit bridge modal: %v", err)

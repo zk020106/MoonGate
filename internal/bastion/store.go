@@ -201,6 +201,7 @@ type SSHBridgeMapping struct {
 	ID          string `json:"id"`
 	ProfileID   string `json:"profileId"`
 	ProfileName string `json:"profileName,omitempty"`
+	GroupName   string `json:"groupName,omitempty"`
 	ResourceID  int    `json:"resourceId"`
 	ServerName  string `json:"serverName"`
 	ServerIP    string `json:"serverIp"`
@@ -786,6 +787,7 @@ func (s *Store) SaveSSHBridgeMapping(m SSHBridgeMapping) (SSHBridgeMapping, erro
 	if strings.TrimSpace(m.AccountID) == "" {
 		return SSHBridgeMapping{}, errors.New("请选择绑定的从账号")
 	}
+	m.GroupName = strings.TrimSpace(m.GroupName)
 	m.ServerName = strings.TrimSpace(m.ServerName)
 	m.ServerIP = strings.TrimSpace(m.ServerIP)
 	m.AccountName = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(m.AccountName), "*"))
@@ -874,6 +876,46 @@ func (s *Store) DeleteSSHBridgeMapping(id string) error {
 	}
 	s.cfg.SSHBridge.Mappings = out
 	return s.saveLocked()
+}
+
+// BackfillSSHBridgeGroupNames syncs each mapping's GroupName from the latest loaded bastion resource list
+// so existing mappings and exports stay accurately grouped by their bastion resource group (资源组).
+func (s *Store) BackfillSSHBridgeGroupNames(profileID string, resources []ResourceItem) (SSHBridgeConfig, bool) {
+	if len(resources) == 0 {
+		return s.SSHBridgeConfig(), false
+	}
+	byResID := make(map[int]string, len(resources))
+	for _, r := range resources {
+		if g := strings.TrimSpace(r.GroupName); g != "" {
+			byResID[r.ResourceID] = g
+		}
+	}
+	if len(byResID) == 0 {
+		return s.SSHBridgeConfig(), false
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.SSHBridge == nil || len(s.cfg.SSHBridge.Mappings) == 0 {
+		return DefaultSSHBridgeConfig(), false
+	}
+	changed := false
+	for i := range s.cfg.SSHBridge.Mappings {
+		m := &s.cfg.SSHBridge.Mappings[i]
+		if profileID != "" && m.ProfileID != "" && m.ProfileID != profileID {
+			continue
+		}
+		if g, ok := byResID[m.ResourceID]; ok && m.GroupName != g {
+			m.GroupName = g
+			changed = true
+		}
+	}
+	if changed {
+		_ = s.saveLocked()
+	}
+	cp := *s.cfg.SSHBridge
+	cp.Mappings = append([]SSHBridgeMapping(nil), cp.Mappings...)
+	return cp, changed
 }
 
 func newID() string {

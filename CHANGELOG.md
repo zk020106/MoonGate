@@ -2,6 +2,14 @@
 
 All notable changes to **MoonGate（运维客户端）** (formerly BastionHub) will be documented in this file.
 
+## [0.4.2] - 2026-12-30
+
+### Added
+- **Resource-Group CSV Export (`导出 CSV`)**: Export enabled SSH bridge mappings as a Netcatty/Motty-compatible UTF-8 CSV (`Groups,Label,Tags,Notes,Hostname/IP,Protocol,Port,Username,Password,KeyPath`) grouped strictly by each asset's real bastion resource group (`资源组`, blank if ungrouped — never inventing extra group names), with original Chinese names, real IP in `Notes`, fixed password, and passwordless `KeyPath`.
+
+### Improved
+- **Real Resource Group Binding**: Persist `groupName` (`资源组`) on SSH bridge mappings with automatic backfill for existing mappings on asset load, display the real resource group chip on the SSH Bridge page/modal instead of the bastion profile name, and keep exported `SSH Config` comments clean without extra profile suffixes.
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed

@@ -121,6 +121,62 @@ func TestGenerateSSHConfig(t *testing.T) {
 	}
 }
 
+func TestGenerateNetcattyCSVAndBackfillGroupNames(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(dir)
+	_, err := st.SetSSHBridgePassword("fixed-pw-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.SaveSSHBridgeMapping(SSHBridgeMapping{
+		ProfileID:   "p1",
+		ResourceID:  101,
+		ServerName:  "k8s集群1",
+		ServerIP:    "172.21.17.127",
+		ServiceID:   201,
+		AccountID:   "a1",
+		AccountName: "root",
+		LocalPort:   22001,
+		Enabled:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.SaveSSHBridgeMapping(SSHBridgeMapping{
+		ProfileID:   "p1",
+		ResourceID:  102,
+		ServerName:  "未分组主机",
+		ServerIP:    "172.21.17.128",
+		ServiceID:   202,
+		AccountID:   "a2",
+		AccountName: "ops",
+		LocalPort:   22002,
+		Enabled:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Backfill GroupName from bastion ResourceItem list.
+	cfg, changed := st.BackfillSSHBridgeGroupNames("p1", []ResourceItem{
+		{ResourceID: 101, ResourceName: "k8s集群1", GroupName: "核心业务集群"},
+	})
+	if !changed || cfg.Mappings[0].GroupName != "核心业务集群" || cfg.Mappings[1].GroupName != "" {
+		t.Fatalf("unexpected backfill result changed=%v mappings=%+v", changed, cfg.Mappings)
+	}
+
+	csvOut := GenerateNetcattyCSV(cfg, `C:\Users\alice\AppData\Roaming\MoonGate\ssh_bridge_id_ed25519`)
+	for _, want := range []string{
+		"Groups,Label,Tags,Notes,Hostname/IP,Protocol,Port,Username,Password,KeyPath",
+		"核心业务集群,k8s集群1,,172.21.17.127,127.0.0.1,ssh,22001,root,fixed-pw-123,C:/Users/alice/AppData/Roaming/MoonGate/ssh_bridge_id_ed25519",
+		",未分组主机,,172.21.17.128,127.0.0.1,ssh,22002,ops,fixed-pw-123,C:/Users/alice/AppData/Roaming/MoonGate/ssh_bridge_id_ed25519",
+	} {
+		if !strings.Contains(csvOut, want) {
+			t.Fatalf("expected %q in CSV:\n%s", want, csvOut)
+		}
+	}
+}
+
 func TestSSHBridgeHandoffCallback(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

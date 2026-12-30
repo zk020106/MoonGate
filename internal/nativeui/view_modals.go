@@ -516,10 +516,10 @@ func (a *App) renderModalsOverlay() {
 					ipTxt := ui.Text(m.ServerIP).Style(s.Font(a.monoFont), s.FontSize(11.5), s.TextColor(colTextMuted), s.SingleLine(true))
 					a.bindPrivacyMask(ipTxt, a.hideAddress)
 				})
-				if m.ProfileName != "" {
+				if m.GroupName != "" {
 					ui.Box().Style(stGroupChip).Children(func() {
-						pTxt := ui.Text(m.ProfileName).Style(s.SingleLine(true))
-						a.bindPrivacyMask(pTxt, a.hideGroup)
+						gTxt := ui.Text(m.GroupName).Style(s.SingleLine(true))
+						a.bindPrivacyMask(gTxt, a.hideGroup)
 					})
 				}
 			})

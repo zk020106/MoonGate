@@ -63,6 +63,7 @@ type bridgeModalDraft struct {
 	ID          string
 	ProfileID   string
 	ProfileName string
+	GroupName   string
 	ResourceID  int
 	ServerName  string
 	ServerIP    string
@@ -677,7 +678,7 @@ func (a *App) appVersion() string {
 			return v
 		}
 	}
-	return "0.4.1"
+	return "0.4.2"
 }
 
 func (a *App) togglePrivacyMode() {
@@ -1417,12 +1418,28 @@ func (a *App) refreshAllData(notify bool) {
 				a.toast("error", gErr.Error())
 				return
 			}
+			groupByID := make(map[int]string, len(groups))
+			for _, g := range groups {
+				if strings.TrimSpace(g.Name) != "" {
+					groupByID[g.ID] = strings.TrimSpace(g.Name)
+				}
+			}
+			for i := range allRes {
+				if strings.TrimSpace(allRes[i].GroupName) == "" {
+					if gName, ok := groupByID[allRes[i].GroupID]; ok {
+						allRes[i].GroupName = gName
+					}
+				}
+			}
 			a.groups.Set(groups)
 			a.customGroups.Set(custom)
 			a.history.Set(history)
 			a.allResources.Set(allRes)
 			if f.Kind == "group" || f.Kind == "custom" {
 				a.groupResources.Set(groupRes)
+			}
+			if updatedCfg, changed := a.store.BackfillSSHBridgeGroupNames(a.status.Peek().ProfileID, allRes); changed {
+				a.bridgeCfg.Set(updatedCfg)
 			}
 			if notify {
 				a.toast("info", "已刷新")
@@ -3153,6 +3170,7 @@ func (a *App) openBridgeModalForAsset(res bastion.ResourceItem, svc bastion.Serv
 		Mode:        "add",
 		ProfileID:   st.ProfileID,
 		ProfileName: st.ProfileName,
+		GroupName:   strings.TrimSpace(res.GroupName),
 		ResourceID:  res.ResourceID,
 		ServerName:  res.ResourceName,
 		ServerIP:    ip,
@@ -3242,6 +3260,7 @@ func (a *App) openEditBridgeModal(mp bastion.SSHBridgeMapping) {
 		ID:          mp.ID,
 		ProfileID:   mp.ProfileID,
 		ProfileName: mp.ProfileName,
+		GroupName:   mp.GroupName,
 		ResourceID:  mp.ResourceID,
 		ServerName:  mp.ServerName,
 		ServerIP:    mp.ServerIP,
@@ -3320,6 +3339,7 @@ func (a *App) saveBridgeModal() {
 		ID:          m.ID,
 		ProfileID:   m.ProfileID,
 		ProfileName: m.ProfileName,
+		GroupName:   m.GroupName,
 		ResourceID:  m.ResourceID,
 		ServerName:  m.ServerName,
 		ServerIP:    m.ServerIP,
@@ -3444,5 +3464,33 @@ func (a *App) exportBridgeSSHConfig() {
 			return
 		}
 		a.post(func() { a.toast("success", "已导出免密 SSH Config") })
+	}()
+}
+
+func (a *App) exportBridgeCSV() {
+	a.mu.RLock()
+	w := a.win
+	a.mu.RUnlock()
+
+	cfg := a.bridgeCfg.Peek()
+	keyPath, _ := bastion.EnsureSSHBridgeClientKeyFile(a.store.UserDataDir(), cfg.HostKeySeed)
+	txt := bastion.GenerateNetcattyCSV(cfg, keyPath)
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:      w,
+			Title:       "导出主机 CSV（按资源组分组）",
+			DefaultPath: "moongate-hosts.csv",
+			Filters: []mygo.FileFilter{
+				{Name: "CSV 文件 (*.csv)", Extensions: []string{"csv"}},
+			},
+		})
+		if err != nil || strings.TrimSpace(path) == "" {
+			return
+		}
+		if err := os.WriteFile(path, []byte(txt), 0o600); err != nil {
+			a.post(func() { a.toast("error", "导出失败: "+err.Error()) })
+			return
+		}
+		a.post(func() { a.toast("success", "已导出主机 CSV（按资源组分组、含密码与免密私钥）") })
 	}()
 }

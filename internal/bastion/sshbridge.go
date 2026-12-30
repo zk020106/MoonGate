@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/csv"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -1237,11 +1238,7 @@ func GenerateSSHConfig(cfg SSHBridgeConfig, identityFile string) string {
 		if user == "" {
 			user = "root"
 		}
-		sb.WriteString(fmt.Sprintf("\n# %s (%s)", m.ServerName, m.ServerIP))
-		if m.ProfileName != "" {
-			sb.WriteString(fmt.Sprintf(" [%s]", m.ProfileName))
-		}
-		sb.WriteString("\n")
+		sb.WriteString(fmt.Sprintf("\n# %s (%s)\n", m.ServerName, m.ServerIP))
 		sb.WriteString(fmt.Sprintf("Host %s\n", alias))
 		sb.WriteString("    HostName 127.0.0.1\n")
 		sb.WriteString(fmt.Sprintf("    Port %d\n", m.LocalPort))
@@ -1252,6 +1249,63 @@ func GenerateSSHConfig(cfg SSHBridgeConfig, identityFile string) string {
 		}
 		sb.WriteString("    ServerAliveInterval 30\n")
 	}
+	return sb.String()
+}
+
+// GenerateNetcattyCSV renders a Netcatty / Motty compatible UTF-8 CSV file with exact bastion
+// resource groups (Groups = GroupName), original Chinese labels, real server IP in Notes,
+// local fixed password, and optional KeyPath for zero-prompt import.
+func GenerateNetcattyCSV(cfg SSHBridgeConfig, identityFile string) string {
+	enabled := make([]SSHBridgeMapping, 0, len(cfg.Mappings))
+	for _, m := range cfg.Mappings {
+		if m.Enabled {
+			enabled = append(enabled, m)
+		}
+	}
+	sort.Slice(enabled, func(i, j int) bool {
+		if enabled[i].GroupName != enabled[j].GroupName {
+			return enabled[i].GroupName < enabled[j].GroupName
+		}
+		return enabled[i].LocalPort < enabled[j].LocalPort
+	})
+
+	var sb strings.Builder
+	// UTF-8 BOM for clean Chinese display across Windows tools and Netcatty CSV importer.
+	sb.WriteString("\uFEFF")
+	w := csv.NewWriter(&sb)
+	w.UseCRLF = true
+	_ = w.Write([]string{
+		"Groups", "Label", "Tags", "Notes", "Hostname/IP",
+		"Protocol", "Port", "Username", "Password", "KeyPath",
+	})
+
+	idPath := strings.TrimSpace(filepath.ToSlash(identityFile))
+	for _, m := range enabled {
+		user := strings.TrimSpace(m.LocalUser)
+		if user == "" {
+			user = strings.TrimSpace(m.AccountName)
+		}
+		if user == "" {
+			user = "root"
+		}
+		label := strings.TrimSpace(m.ServerName)
+		if label == "" {
+			label = strings.TrimSpace(m.ServerIP)
+		}
+		_ = w.Write([]string{
+			strings.TrimSpace(m.GroupName),
+			label,
+			"",
+			strings.TrimSpace(m.ServerIP),
+			"127.0.0.1",
+			"ssh",
+			fmt.Sprintf("%d", m.LocalPort),
+			user,
+			cfg.Password,
+			idPath,
+		})
+	}
+	w.Flush()
 	return sb.String()
 }
 

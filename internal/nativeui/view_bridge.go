@@ -92,6 +92,11 @@ func (a *App) renderBridgePage() {
 					)
 				})
 
+				ui.ButtonBase().Tooltip("导出 Netcatty / Motty 主机 CSV（按资源组自动分组，含密码与免密私钥）").Style(stPrimaryBtn, s.Height(30), s.Padding(0, 11)).OnClick(a.exportBridgeCSV).Children(func() {
+					renderIcon(icDownload, 13, colAccentText)
+					ui.Text("导出 CSV").Style(s.NoWrap(true))
+				})
+
 				ui.ButtonBase().Style(stSecondaryBtn).OnClick(a.copyBridgeSSHConfig).Children(func() {
 					renderIcon(icCopy, 13, s.Color{})
 					ui.Text("复制 SSH Config").Style(s.NoWrap(true))
@@ -215,7 +220,7 @@ func (a *App) renderBridgeMappingsTable() {
 		var list []bastion.SSHBridgeMapping
 		for _, m := range cfg.Mappings {
 			if q != "" {
-				hay := strings.ToLower(fmt.Sprintf("%s %s %s %s %d", m.ServerName, m.ServerIP, m.AccountName, m.ProfileName, m.LocalPort))
+				hay := strings.ToLower(fmt.Sprintf("%s %s %s %s %d", m.ServerName, m.ServerIP, m.AccountName, m.GroupName, m.LocalPort))
 				if !strings.Contains(hay, q) {
 					continue
 				}
@@ -296,10 +301,10 @@ func (a *App) renderBridgeMappingsTable() {
 								hTxt := ui.Text(mp.ServerName).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0)).
 									Tooltip(a.safeTooltip(mp.ServerName, a.hideHostName))
 								a.bindPrivacyMask(hTxt, a.hideHostName)
-								if mp.ProfileName != "" {
+								if mp.GroupName != "" {
 									ui.Box().Style(stGroupChip).Children(func() {
-										pTxt := ui.Text(mp.ProfileName).Style(s.SingleLine(true))
-										a.bindPrivacyMask(pTxt, a.hideGroup)
+										gTxt := ui.Text(mp.GroupName).Style(s.SingleLine(true))
+										a.bindPrivacyMask(gTxt, a.hideGroup)
 									})
 								}
 							})
