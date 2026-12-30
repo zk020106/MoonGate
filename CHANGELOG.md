@@ -2,6 +2,11 @@
 
 All notable changes to **MoonGate（运维客户端）** (formerly BastionHub) will be documented in this file.
 
+## [0.3.1] - 2026-12-30
+
+### Fixed
+- **Netcatty Bridge Tab Title Flag**: Switched Netcatty PuTTY-style launch arguments from `-title` to `-newtab` (matching both Netcatty 1.2.4 and 2.0.1-rc `launch_args.rs`), and omit empty/whitespace title or empty password arguments so Netcatty reliably parses the session and displays the server name as the tab title.
+
 ## [0.3.0] - 2026-12-25
 
 ### Changed

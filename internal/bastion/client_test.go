@@ -390,6 +390,31 @@ func TestBridgeJobFIFOMatchingAndWait(t *testing.T) {
 	}
 }
 
+func TestBuildNetcattyLaunchArgs(t *testing.T) {
+	got := buildNetcattyLaunchArgs("ssh", "root", "secret", "127.0.0.1", "58724", "web-01 (192.0.2.10)")
+	want := []string{"-newtab", "web-01 (192.0.2.10)", "-ssh", "-pw", "secret", "root@127.0.0.1", "-P", "58724"}
+	if len(got) != len(want) {
+		t.Fatalf("buildNetcattyLaunchArgs len = %d (%v), want %d (%v)", len(got), got, len(want), want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("buildNetcattyLaunchArgs[%d] = %q, want %q (all=%v)", i, got[i], want[i], got)
+		}
+	}
+
+	// Whitespace title and empty password must be omitted so Netcatty does not reject the launch command.
+	gotMinimal := buildNetcattyLaunchArgs("telnet", "", "", "127.0.0.1", "2323", "   ")
+	wantMinimal := []string{"-telnet", "127.0.0.1", "-P", "2323"}
+	if len(gotMinimal) != len(wantMinimal) {
+		t.Fatalf("minimal args len = %d (%v), want %d (%v)", len(gotMinimal), gotMinimal, len(wantMinimal), wantMinimal)
+	}
+	for i := range wantMinimal {
+		if gotMinimal[i] != wantMinimal[i] {
+			t.Fatalf("minimal args[%d] = %q, want %q (all=%v)", i, gotMinimal[i], wantMinimal[i], gotMinimal)
+		}
+	}
+}
+
 func containsStr(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexStr(s, sub) >= 0)
 }

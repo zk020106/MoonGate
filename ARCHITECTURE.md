@@ -30,7 +30,7 @@
    - `Launcher.LaunchLocalTool` rewrites `worktool.toolname`, `worktool.toolpath`, and `worktool.toolverify = 0`, then re-encrypts before launching `tunnel.exe -f <tmpfile>`.
    - **Single-instance IPC (`Local\CYBER_IPC_INFO`)**: `tunnel.exe` forwards `-f <tmp>` to any already-running `tunnel.exe` and always resolves `PUTTY` relative to the running `tunnel.exe` directory. `stopForeignTunnelInstances` terminates stale `tunnel.exe` instances outside `%LOCALAPPDATA%\MoonGate\runtime\<host>\` before spawning.
    - **Self-hosted Bridge (`bridge.go`)**: `MoonGate.exe` is hardlinked/copied into `runtime\<host>\` as `putty.exe` (original PuTTY saved as `putty-orig.exe`) and `moongate-bridge.exe`. At the very top of `main()`, `MaybeRunBridge(os.Args, "")` intercepts bridge invocations, reads `runtime\<host>\bridge_jobs.json`, logs sanitized launch info to `runtime\<host>\bridge.log`, and dispatches:
-     - **Netcatty**: `-title <name> -ssh/-telnet -pw ****** <user>@127.0.0.1 -P <port>` (or `ssh://` / `telnet://` URI)
+     - **Netcatty**: `-newtab <name> -ssh/-telnet -pw ****** <user>@127.0.0.1 -P <port>` (or `ssh://` / `telnet://` URI)
      - **DBX**: `dbx://connection/new?v=1&type=<dbType>&name=<name>&host=127.0.0.1&port=<port>&user=<user>&password=******&one_time=true[&database=<db>]`
      - **Built-in PuTTY**: forwards untouched args to `putty-orig.exe`
 

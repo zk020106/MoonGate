@@ -372,7 +372,7 @@ func runNetcattyBridge(args []string, cacheDir string) {
 
 	// Netcatty supports BOTH:
 	// 1. Native URI: `Netcatty.exe "ssh://user:pass@127.0.0.1:port"` (or OS ssh:// handler)
-	// 2. PuTTY-style args converted internally to ssh:// deep-link WITH tabName via `-title`
+	// 2. PuTTY-style args converted internally to ssh:// deep-link WITH tabName via `-newtab`
 	if kind == "netcatty-uri" {
 		appendBridgeLog(cacheDir, fmt.Sprintf("launch netcatty-uri exe=%s proto=%s host=%s:%s", targetExe, proto, host, port))
 		if targetExe != "" && fileExists(targetExe) {
@@ -384,20 +384,41 @@ func runNetcattyBridge(args []string, cacheDir string) {
 	}
 
 	if targetExe != "" && fileExists(targetExe) {
+		cliArgs := buildNetcattyLaunchArgs(proto, user, pass, host, port, title)
 		appendBridgeLog(cacheDir, fmt.Sprintf("launch netcatty exe=%s title=%q proto=%s host=%s:%s", targetExe, title, proto, host, port))
-		_ = exec.Command(targetExe,
-			"-title", title,
-			"-"+proto,
-			"-pw", pass,
-			fmt.Sprintf("%s@%s", user, host),
-			"-P", port,
-		).Start()
+		_ = exec.Command(targetExe, cliArgs...).Start()
 		return
 	}
 
 	// Fallback to OS registered ssh:// / telnet:// protocol handler (Netcatty / Motty).
 	appendBridgeLog(cacheDir, fmt.Sprintf("launch os-uri proto=%s host=%s:%s", proto, host, port))
 	_ = openShellURI(uri)
+}
+
+func buildNetcattyLaunchArgs(proto, user, pass, host, port, title string) []string {
+	scheme := strings.ToLower(strings.TrimSpace(proto))
+	if scheme != "telnet" {
+		scheme = "ssh"
+	}
+	args := make([]string, 0, 8)
+	if t := strings.TrimSpace(title); t != "" {
+		args = append(args, "-newtab", t)
+	}
+	args = append(args, "-"+scheme)
+	if pass != "" {
+		args = append(args, "-pw", pass)
+	}
+	target := strings.TrimSpace(host)
+	if u := strings.TrimSpace(user); u != "" {
+		target = u + "@" + target
+	}
+	if target != "" {
+		args = append(args, target)
+	}
+	if p := strings.TrimSpace(port); p != "" {
+		args = append(args, "-P", p)
+	}
+	return args
 }
 
 func runFileURIBridge(args []string, cacheDir string) {

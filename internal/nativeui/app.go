@@ -620,7 +620,7 @@ func (a *App) appVersion() string {
 			return v
 		}
 	}
-	return "0.3.0"
+	return "0.3.1"
 }
 
 func (a *App) togglePrivacyMode() {
